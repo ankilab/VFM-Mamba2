@@ -1,0 +1,11 @@
+/.idea/
+/HPC/
+/Datasets/
+/Baseline models/temporal models/nnUNet3d/nnUNet_results/
+/Baseline models/temporal models/nnUNet3d/nnUNet_raw/
+/Baseline models/temporal models/nnUNet3d/nnUNet_preprocessed/
+/Baseline models/frame-by-frame models/nnUNet2d/visualizations/
+/Baseline models/frame-by-frame models/nnUNet2d/nnUNet_results/
+/Baseline models/frame-by-frame models/nnUNet2d/nnUNet_raw/
+/Baseline models/frame-by-frame models/nnUNet2d/nnUNet_preprocessed/
+/Baseline models/frame-by-frame models/old_nnUNet_with_data_leakage/
