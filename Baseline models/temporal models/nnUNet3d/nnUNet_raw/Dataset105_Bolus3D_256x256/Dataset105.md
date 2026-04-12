@@ -25,19 +25,6 @@ Training is done multiple times with different patch_sizes:
 This is explained in detail in [nnUNetPlans Configurations for different patch sizes.md](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/nnUNetPlans%20Configurations%20for%20different%20patch%20sizes.md).
 
 ## Training different configs with Dataset105
-### Preprocessing on the HPC Cluster
-
-Before starting the actual training, the following commands are executed sequentially on the HPC cluster (e.g., via an interactive session), which should do a sanity check if kernel_sizes and strides fit with the dimensions.
-
-```bash
-# Run preprocessing for each custom configuration
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p01
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p02
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p04
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p08
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p16
-nnUNetv2_preprocess -d 105 -c 3d_fullres_b16_p32
-```
 
 ### Training the different patch_size configurations
 To train the different patch_size configurations the batch script 
@@ -68,6 +55,9 @@ Since nnUNetv2 does not provide a command-line flag to disable cropping, the sou
 File modified (only on the HPC): 
 `$WORK/software/private/conda/envs/dl_env_nnunet/lib/python3.10/site-packages/nnunetv2/preprocessing/cropping/cropping.py`
 
+(Also changed locally `C:\Users\nick-\AppData\Local\Programs\Python\Python310\Lib\site-packages\nnunetv2\preprocessing\cropping\cropping.py`)
+
+
 The function `crop_to_nonzero` was replaced with a bypass that returns the original data and a full-size bounding box:
 
 ```python
@@ -80,9 +70,9 @@ def crop_to_nonzero(data, seg=None, nonzero_label=-1):
     return data, seg, bbox
 ```
 
-This successfully worked as can be seen in [dataset_fingerprint.json](../../nnUNet_preprocessed/Dataset104_Bolus3D/dataset_fingerprint.json) 
-and [nnUNetPlans.json](../../nnUNet_preprocessed/Dataset104_Bolus3D/nnUNetPlans.json), because the image sizes
-now stay at 512x512.
+This successfully worked as can be seen in [dataset_fingerprint.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/dataset_fingerprint.json)
+and [nnUNetPlans.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/nnUNetPlans.json), because the image sizes
+now stay at 256x256.
 
 
 ### Change of the gaussian_blur mode to let nnUNetv2 also work with patch_size [1,256,256] and [2,256,256]
@@ -91,13 +81,15 @@ now stay at 512x512.
 
 nnU-Net's 3D Gaussian blur requires border padding, which causes an error for very thin patch depths (`Z=1`, `Z=2`).
 
-- **`reflect` fails:** PyTorch requires padding size < input dimension - impossible when padding up to 3 voxels with depth 1 or 2.  (`[A, B, C]` → `[C, B, A, B, C, B, A]`)
-- **`replicate` works:** Duplicates the border pixel (`[A, B, C]` → `[A, A, A, B, C, C, C]`) with no minimum depth requirement, resolving the crash while keeping augmentation consistent.
+- `reflect` fails: PyTorch requires padding size < input dimension - impossible when padding up to 3 voxels with depth 1 or 2.  (`[A, B, C]` → `[C, B, A, B, C, B, A]`)
+- `replicate` works: Duplicates the border pixel (`[A, B, C]` → `[A, A, A, B, C, C, C]`) with no minimum depth requirement, resolving the crash while keeping augmentation consistent.
 
 
 To change the mode, I changed the code in:
 
 `$WORK/software/private/conda/envs/dl_env_nnunet/lib/python3.10/site-packages/batchgeneratorsv2/transforms/noise/gaussian_blur.py`
+
+(Also changed locally `C:\Users\nick-\AppData\Local\Programs\Python\Python310\Lib\site-packages\batchgeneratorsv2\transforms\noise\gaussian_blur.py`)
 
 Changed from
 
@@ -552,8 +544,3 @@ After changing the code, I deleted all trainings and started all trainings again
 all patch_size configurations are trained with the same padding mode in gaussian_blur.py, and I therefore only 
 compare, how larger z-dimension patch_sizes lead to other/larger dice scores (instead of using another 
 mode only for p01 and p02).
-
-
-### Custom Trainer
-Instead of changing the source code in nnunetv2 directly, it would be better
-scientific practice to create a custom trainer for nnUNet.
