@@ -9,3 +9,5 @@
 /Baseline models/frame-by-frame models/nnUNet2d/nnUNet_raw/
 /Baseline models/frame-by-frame models/nnUNet2d/nnUNet_preprocessed/
 /Baseline models/frame-by-frame models/old_nnUNet_with_data_leakage/
+/src/weights/
+/src/checkpoints/
