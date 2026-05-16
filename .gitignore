@@ -11,3 +11,4 @@
 /Baseline models/frame-by-frame models/old_nnUNet_with_data_leakage/
 /src/weights/
 /src/checkpoints/
+/scripts/generated_videos/
