@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:a100:1
 #SBATCH --time=24:00:00
 #SBATCH --array=0-29
-#SBATCH --output=2nd_run_logs/nnunet_training_array_%A_%a.out
+#SBATCH --output=5th_run_logs/nnunet_training_array_%A_%a.out
 #SBATCH --export=NONE
 
 # This bash script trains for all defined CONFIGS, see below. Additionally, data is pushed to SSD for faster Input usage,
