@@ -82,9 +82,8 @@ def main() -> None:
     The generated datasets strictly preserve the predefined folds to prevent information leakage during training.
     """
 
-    # -------------------------------------------------------------------------
-    # Step 1: Save partition (test, fold0-5) for every frame
-    # -------------------------------------------------------------------------
+
+    # 1. Save partition (test, fold0-5) for every frame
 
     frame_to_partition = {}
     num_folds = 5
@@ -106,9 +105,8 @@ def main() -> None:
             frame_idx = int(img_path.stem)
             frame_to_partition[frame_idx] = {"type": "test"}
 
-    # -------------------------------------------------------------------------
-    # Step 2: Create nnUNet directory structures
-    # -------------------------------------------------------------------------
+
+    # 2. Create nnUNet directory structures
 
     for dataset_dir in [OUT_2D, OUT_3D]:
         (dataset_dir / "imagesTr").mkdir(parents=True, exist_ok=True)
@@ -122,9 +120,8 @@ def main() -> None:
     splits_2d = [{"train": [], "val": []} for _ in range(num_folds)]
     splits_3d = [{"train": [], "val": []} for _ in range(num_folds)]
 
-    # -------------------------------------------------------------------------
-    # Step 3: Build the 2D dataset
-    # -------------------------------------------------------------------------
+
+    # 3. Build the 2D dataset
 
     df = pd.read_csv(CSV_PATH)
 
@@ -179,9 +176,8 @@ def main() -> None:
                 else:
                     splits_2d[f]["train"].append(case_id)
 
-    # -------------------------------------------------------------------------
-    # Step 4: Build the 3D dataset
-    # -------------------------------------------------------------------------
+
+    # 4. Build the 3D dataset
 
     print("\n--- Processing 3D dataset (video volumes) ---")
 
@@ -249,9 +245,8 @@ def main() -> None:
                 else:
                     splits_3d[f]["train"].append(case_id)
 
-    # -------------------------------------------------------------------------
-    # Step 5: Generate dataset metadata
-    # -------------------------------------------------------------------------
+
+    # 5. Generate dataset metadata
 
     print("\n--- Generating dataset.json and splits_final.json for 2D and 3D ---")
 

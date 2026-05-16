@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+# --- CONFIGURATION ---
 
 # Path to the folder that contains the raw dataset before splitting
 SOURCE_DIR = Path("../old_dataset_complete_raw/before_split")
@@ -77,9 +78,8 @@ def main() -> None:
 
     df = pd.read_csv(CSV_PATH)
 
-    # ---------------------------------------------------------
+
     # 1. Extract patient IDs
-    # ---------------------------------------------------------
 
     df["patient_id"] = df["video_name"].apply(extract_patient_id)
 
@@ -89,16 +89,14 @@ def main() -> None:
     print(f"Found patients: {n_patients}")
     print(f"Found frames: {len(df)}")
 
-    # ---------------------------------------------------------
+
     # 2. Shuffle patients
-    # ---------------------------------------------------------
 
     np.random.seed(RANDOM_SEED)
     np.random.shuffle(unique_patients)
 
-    # ---------------------------------------------------------
+
     # 3. Create test / dev split (patient level)
-    # ---------------------------------------------------------
 
     n_test = int(n_patients * TEST_SIZE_PERCENTAGE)
 
@@ -108,9 +106,8 @@ def main() -> None:
     print(f"Patients in test set: {len(test_patients)}")
     print(f"Patients in dev set: {len(dev_patients)}")
 
-    # ---------------------------------------------------------
+
     # 4. Split dev patients into folds
-    # ---------------------------------------------------------
 
     folds = np.array_split(dev_patients, N_FOLDS)
 
@@ -127,9 +124,8 @@ def main() -> None:
                 "fold_idx": fold_idx,
             }
 
-    # ---------------------------------------------------------
+
     # 5. Copy files into the new folder structure
-    # ---------------------------------------------------------
 
     print(f"\nCreating folder structure in: {TARGET_DIR}")
 
@@ -183,9 +179,8 @@ def main() -> None:
 
     print(f"Dataset split overview saved to: {output_csv_path}")
 
-    # ---------------------------------------------------------
+
     # Summary
-    # ---------------------------------------------------------
 
     print(f"Done! Successfully copied: {copy_count} pairs")
 
