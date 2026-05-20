@@ -11,13 +11,13 @@ Call of the script (later on HPC via bash script):
 """
 
 import argparse
-import os
+from pathlib import Path
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 from dataset import VFSSDataset
 
 
-def get_config_path(config_name: str) -> str:
+def get_config_path(config_name: str) -> Path:
     """
     Resolves the absolute path of the config file from its name and the /configs folder.
 
@@ -34,15 +34,14 @@ def get_config_path(config_name: str) -> str:
     if not config_name.endswith(".yaml"):
         config_name = config_name + ".yaml"
 
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    absolute_path = os.path.join(base_dir, "configs", config_name)
+    base_dir = Path(__file__).resolve().parent
+    absolute_path = base_dir / "configs" / config_name
 
-    if not os.path.exists(absolute_path):
+    if not absolute_path.exists():
         raise FileNotFoundError(f"Config file {config_name} does not exist in the /configs folder.\n"
                                 f"Resolved absolute path: {absolute_path}")
 
     return absolute_path
-
 
 
 def main() -> None:
@@ -86,9 +85,22 @@ def main() -> None:
 
     print("Using configuration:", args.config, "for training:\n")  # TODO: Those print statements also have to be logged into a file automatically
     print(OmegaConf.to_yaml(config))
-    print(type(config))
     print(100 * "#")
 
+
+    # Create directory in checkpoints with the same name of the config yaml file to save the model weights
+    base_dir = Path(__file__).resolve().parent
+    if config.training.final_training:
+        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / "final_training"
+    else:
+        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / f"fold{fold_idx}"
+
+    if checkpoint_dir.exists():
+        print(f"\nCheckpoint directory already exists: {checkpoint_dir}")
+        print("Training will resume from the latest checkpoint if available.")
+    else:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        print(f"\nCreated new checkpoint directory: {checkpoint_dir}")
 
 
     if config.training.final_training:
@@ -100,15 +112,18 @@ def main() -> None:
         val_dataset = VFSSDataset(config, fold_idx, split="val")
         val_dataloader = DataLoader(val_dataset, batch_size=config.training.batch_size, shuffle=False, num_workers=4)
 
-    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4)  # TODO: Try num_workes=0 if problem occur during training
+    # The DataLoader takes care of retrieving so many clips, until he hase one complete batch
+    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4)  # TODO: Try num_workes=0 if a problem occurs during training
 
 
     # TODO: Implement early stopping?
+    # TODO: Probably use AMP: automatic mixed precision
+    # TODO: Use cuda
     for epoch in range(config.training.num_epochs):
         for batch in train_dataloader:
             # TODO: Assure/check that only frames that belong together (which are from the same video) appear in (T, H, W)
-            frames = batch["frames"]  # (16, T, H, W) <- batch_size=16 and T=Time=8 for example
-            masks = batch["masks"]
+            frames, masks = batch  # frames: (16, T, H, W) <- batch_size=16 and T=Time=8 for example
+            # print(batch)
 
             # Forward pass
 
@@ -119,7 +134,6 @@ def main() -> None:
             for batch in val_dataloader:
                 # Forward pass (no backward pass)
                 pass
-
 
 
 
