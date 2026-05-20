@@ -1,7 +1,7 @@
 foundation_model:
-  name: "MedSAM"  # Alternatives: DINOv2, ...
+  name: "MedSAM"  # Alternatives: DINOv2, DINOv3 ...
   frozen: true  # Use foundation model frozen or train it
-  # TODO: Add concat of different foundation models
+  # TODO: Add concat of different foundation models: Maybe use a list instead of just "MedSAM" --> ["MedSAM"] --> or: ["MedSAM", "DINOv3"] and therefore automatically concat them
 
 
 mamba:
@@ -31,4 +31,4 @@ training:
   lr: 1e-4  # learning rate
   # TODO: Add optimizer and learning rate scheduler
 
-  final_training: false  # If true, train on all folds combined (train + val) for final model. In this case the fold argument is ignored, therefore no cross-validation
+  final_training: false  # If true, train on all folds combined (train + val) for final model. In this case the fold argument is ignored, because no cross-validation is used anymore.
