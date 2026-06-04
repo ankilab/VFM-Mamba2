@@ -28,7 +28,7 @@ def plot_training_progress(train_losses: list[float], val_losses: list[float], s
     plt.legend()
     plt.grid(True, linestyle=":", alpha=0.5)
 
-    plt.xlim(1, len(train_losses))
+    plt.xlim(1, max(2, len(train_losses)))  # max(2,..) such that the xlim never goes from 1 to 1
 
     # Remove top and right borders
     ax = plt.gca()
