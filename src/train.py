@@ -11,10 +11,46 @@ Call of the script (later on HPC via bash script):
 """
 
 import argparse
+import logging
+import csv
+import time
 from pathlib import Path
+import torch
 from omegaconf import OmegaConf
+from torch import optim, nn
 from torch.utils.data import DataLoader
 from dataset import VFSSDataset
+from networks.vfss_model import VFSSModel
+from utils.visualize_training_progress import plot_training_progress
+
+
+def setup_logger(log_file_path: Path) -> logging.Logger:
+    """
+    Sets up a logger, which writes to both a log file and to the console with timestamps.
+
+    Args:
+        log_file_path (Path): Path to the log file
+
+    Returns:
+        The configured logger object.
+    """
+    logger = logging.getLogger("VFSS_Training")
+    logger.setLevel(logging.INFO)
+
+    if not logger.handlers:
+        formatter = logging.Formatter('%(asctime)s - %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+
+        # Logger to write into log file
+        file_handler = logging.FileHandler(log_file_path, mode='a')
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+
+        # Console Handler to write into terminal
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(formatter)
+        logger.addHandler(console_handler)
+
+    return logger
 
 
 def get_config_path(config_name: str) -> Path:
@@ -73,20 +109,13 @@ def main() -> None:
     config_path = get_config_path(args.config)
     config = OmegaConf.load(config_path)
 
-
     # Validate consistency between fold_idx argument and final_training parameter in the yaml file
     if config.training.final_training and fold_idx is not None:
         raise ValueError("Fold argument was provided but final_training=true in the config file. "
-                     "Remove the fold argument or set final_training=false. Fold argument is only for cross-validation.")
+                         "Remove the fold argument or set final_training=false. Fold argument is only for cross-validation.")
     if not config.training.final_training and fold_idx is None:
         raise ValueError("Fold argument is required when final_training=false in the config file. "
-                     "Provide a fold index (0-4) or set final_training=true in the yaml file.")
-
-
-    print("Using configuration:", args.config, "for training:\n")  # TODO: Those print statements also have to be logged into a file automatically
-    print(OmegaConf.to_yaml(config))
-    print(100 * "#")
-
+                         "Provide a fold index (0-4) or set final_training=true in the yaml file.")
 
     # Create directory in checkpoints with the same name of the config yaml file to save the model weights
     base_dir = Path(__file__).resolve().parent
@@ -95,12 +124,22 @@ def main() -> None:
     else:
         checkpoint_dir = base_dir / "checkpoints" / config_path.stem / f"fold{fold_idx}"
 
-    if checkpoint_dir.exists():
-        print(f"\nCheckpoint directory already exists: {checkpoint_dir}")
-        print("Training will resume from the latest checkpoint if available.")
-    else:
-        checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        print(f"\nCreated new checkpoint directory: {checkpoint_dir}")
+
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    # Sets up logger to write into log file and into terminal
+    logger = setup_logger(checkpoint_dir / "training.log")
+
+    logger.info(f"Using configuration: {args.config} for training:")
+    logger.info(OmegaConf.to_yaml(config))
+    logger.info(100 * "#")
+
+
+    # Additional csv file to write train and val loss
+    metrics_csv_path = checkpoint_dir / "metrics.csv"
+    if not metrics_csv_path.exists():
+        with open(metrics_csv_path, mode='w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(["Epoch", "Train_Loss", "Val_Loss", "Duration_min"])
 
 
     if config.training.final_training:
@@ -110,32 +149,161 @@ def main() -> None:
     else:
         train_dataset = VFSSDataset(config, fold_idx, split="train")
         val_dataset = VFSSDataset(config, fold_idx, split="val")
-        val_dataloader = DataLoader(val_dataset, batch_size=config.training.batch_size, shuffle=False, num_workers=4)
+        val_dataloader = DataLoader(val_dataset, batch_size=config.training.batch_size, shuffle=False, num_workers=4, pin_memory=True)  # pin_memory=True for fast RAM to VRAM transfer
 
     # The DataLoader takes care of retrieving so many clips, until he hase one complete batch
-    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4)  # TODO: Try num_workes=0 if a problem occurs during training
+    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)  # TODO: Try num_workes=0 if a problem occurs during training
+    # drop_last=True drops the last batch if it would not be a full batch of batch_size to ensure safer training
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    logger.info(f"Training on device: {device}")
 
 
-    # TODO: Implement early stopping?
-    # TODO: Probably use AMP: automatic mixed precision
-    # TODO: Use cuda
-    for epoch in range(config.training.num_epochs):
+    criterion = nn.CrossEntropyLoss()  # TODO: zusätzlich Dice Loss verwenden -> Binary CE Loss if num_classes=2 else CE Loss implementieren? (evtl. Focal Loss, Anpassung des CE Loss bei class imbalance)
+    # AMP (Automatic Mixed Precision)
+    scaler = torch.amp.GradScaler(device='cuda')  # ensures that small gradients are not rounded to zero, but get multiplied with a large number to ensure they can be used for the backward pass
+
+    vfss_model = VFSSModel(config).to(device)
+    optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr)
+
+
+    start_epoch = 0
+    train_losses = []
+    val_losses = []
+    best_val_loss = float('inf')
+
+    latest_checkpoint_path = checkpoint_dir / "latest_checkpoint.pth"
+    best_checkpoint_path = checkpoint_dir / "best_checkpoint.pth"
+
+    # Load checkpoint if it exists to resume training
+    if latest_checkpoint_path.exists():
+        logger.info(f"Checkpoint found! Loading: {latest_checkpoint_path}")
+        checkpoint = torch.load(latest_checkpoint_path, map_location=device, weights_only=False)
+        vfss_model.load_state_dict(checkpoint["model_state_dict"])
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        scaler.load_state_dict(checkpoint["scaler_state_dict"])
+
+        start_epoch = checkpoint["epoch"]
+        train_losses = checkpoint.get("train_losses", [])
+        val_losses = checkpoint.get("val_losses", [])
+        best_val_loss = checkpoint.get("best_val_loss", float('inf'))
+
+        logger.info(f"Resuming training from epoch {start_epoch + 1}...")
+    else:
+        logger.info(f"Starting new training, because no checkpoint was found.\nCreated new checkpoint directory: {checkpoint_dir}")
+
+
+    # TODO implement checkpoint saving every save_every_n_epochs epochs
+    first_run = True
+    for epoch in range(start_epoch, config.training.num_epochs):
+        epoch_start_time = time.time()
+        logger.info(f"EPOCH: {epoch + 1}/{config.training.num_epochs}")
+
+        # ----- TRAINING -----
+        # Switches to train mode (e.g., BatchNorm2d updates statistics like mean and variance)
+        vfss_model.train()
+        total_epoch_train_loss = 0.0
+
         for batch in train_dataloader:
-            # TODO: Assure/check that only frames that belong together (which are from the same video) appear in (T, H, W)
             frames, masks = batch  # frames: (16, T, H, W) <- batch_size=16 and T=Time=8 for example
-            # print(batch)
 
-            # Forward pass
+            # Move data to device (GPU/CPU)
+            frames = frames.to(device)
+            masks = masks.to(device)
 
-            # Backward pass
+            if first_run:
+                logger.info(f"Frames shape: {frames.shape}")
+                logger.info(f"Masks shape: {masks.shape}")
+                first_run = False
+
+            optimizer.zero_grad()  # resets accumulated old gradients from the previous batch
+
+            # during forward pass, autocast casts layers to fp16 or fp32, depending on the operation
+            with torch.autocast(device_type=device.type, dtype=torch.float16):
+                logits = vfss_model(frames)
+                loss = criterion(logits, masks)
+
+
+            scaler.scale(loss).backward()  # scaler scales up the loss before backward pass to prevent fp16 underflow
+            scaler.step(optimizer)  # scaler takes the artificially enlarged gradients and scales them back down
+            scaler.update()  # the scaler updates its scale factor for the next iteration
+
+            total_epoch_train_loss += loss.item()
+
+        avg_train_loss = total_epoch_train_loss / len(train_dataloader)
+        train_losses.append(avg_train_loss)
+
+        # ----- VALIDATION -----
+        avg_val_loss = None
+        is_best = False
 
         # Calculate validation loss on validation data after gradient update for every epoch
         if val_dataloader is not None:  # only use validation data for cross-validation, not for final_training, because then all folds are used for training
-            for batch in val_dataloader:
-                # Forward pass (no backward pass)
-                pass
+            vfss_model.eval()
+            total_epoch_val_loss = 0.0
+
+            with torch.no_grad():
+                for batch in val_dataloader:
+                    frames, masks = batch
+                    frames = frames.to(device)
+                    masks = masks.to(device)
+
+                    # Forward pass (no backward pass)
+                    with torch.autocast(device_type=device.type, dtype=torch.float16):
+                        logits = vfss_model(frames)
+                        loss = criterion(logits, masks)
+
+                    total_epoch_val_loss += loss.item()
+
+            avg_val_loss = total_epoch_val_loss / len(val_dataloader)
+            val_losses.append(avg_val_loss)
+
+            epoch_duration = (time.time() - epoch_start_time) / 60  # in minutes
+            logger.info(f"Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f} | Duration: {epoch_duration:.2f} min")
+
+            # Update best model if the validation loss is the lowest so far
+            if avg_val_loss < best_val_loss:
+                best_val_loss = avg_val_loss
+                is_best = True
+                logger.info(f"! - New best validation loss: {best_val_loss:.4f}")
+
+        else:  # in this case no validation data, because of final_training=true
+            epoch_duration = (time.time() - epoch_start_time) / 60  # in minutes
+            logger.info(f"Train Loss: {avg_train_loss:.4f} | Duration: {epoch_duration:.2f} min")
 
 
+        plot_training_progress(train_losses, val_losses, checkpoint_dir)
+
+        # Additionally, save metrics to CSV file
+        with open(metrics_csv_path, mode='a', newline='') as f:
+            writer = csv.writer(f)
+            if avg_val_loss is not None:
+                val_loss_str = f"{avg_val_loss}"
+            else:
+                val_loss_str = ""
+            writer.writerow([epoch + 1, f"{avg_train_loss}", val_loss_str, epoch_duration])
+
+        checkpoint_data = {
+            "epoch": epoch + 1,  # saves epoch number where training should restart from
+            "model_state_dict": vfss_model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scaler_state_dict": scaler.state_dict(),
+            "train_losses": train_losses,
+            "val_losses": val_losses,
+            "best_val_loss": best_val_loss
+        }
+
+        # Overwrites checkpoint after every epoch with current state
+        torch.save(checkpoint_data, latest_checkpoint_path)
+
+        # Overwrites the best checkpoint only if the validation loss is smaller than before
+        if is_best:
+            torch.save(checkpoint_data, best_checkpoint_path)
+
+        # If final training=true, save the very last epoch additionally as best_checkpoint.pth for consistency
+        if val_dataloader is None and (epoch + 1) == config.training.num_epochs:
+            logger.info("Final training complete. Saving the final model as best_checkpoint.pth.")
+            torch.save(checkpoint_data, best_checkpoint_path)
 
 if __name__ == "__main__":
     main()
