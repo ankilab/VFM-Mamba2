@@ -430,6 +430,12 @@ class VFSSDataset(Dataset):
         Returns:
             tuple[torch.Tensor, torch.Tensor]: Augmented frames and masks, both of shape (T, H, W).
         """
+        # # -----------------------------------------------------------
+        # # Plot code (to plot original vs augmented frames and masks for a quick check)
+        # orig_frames_plot = frames.clone()
+        # orig_masks_plot = masks.clone()
+        # # -----------------------------------------------------------
+
         # (T, 256, 256) -> Adding channel dimension for the data augmentation functions: (Channel, T, 256, 256)
         data_dict = {
             "image": frames.unsqueeze(0).contiguous(),
@@ -442,6 +448,35 @@ class VFSSDataset(Dataset):
         # Remove channel dimension again (Channel, T, 256, 256) -> (T, H, W)
         frames_aug = augmented_dict["image"].squeeze(0).contiguous()
         masks_aug = augmented_dict["segmentation"].squeeze(0).contiguous()
+
+        # # ====================================================================
+        # # Plot code: (to plot original vs augmented frames and masks for a quick check)
+        # import matplotlib.pyplot as plt
+        # T = orig_frames_plot.shape[0]  # number of frames of the clip
+        #
+        # fig, axes = plt.subplots(4, T, figsize=(T * 2.5, 10))
+        # fig.suptitle(f"Plot to check the temporal consistency (Clip length: {T} frames)", fontsize=16, fontweight='bold')
+        #
+        # for t in range(T):
+        #     axes[0, t].imshow(orig_frames_plot[t].cpu().numpy(), cmap='gray')
+        #     axes[0, t].set_title(f"Orig Frame {t}")
+        #     axes[0, t].axis('off')
+        #
+        #     axes[1, t].imshow(frames_aug[t].cpu().numpy(), cmap='gray')
+        #     axes[1, t].set_title(f"Aug Frame {t}")
+        #     axes[1, t].axis('off')
+        #
+        #     axes[2, t].imshow(orig_masks_plot[t].cpu().numpy(), cmap='gray')
+        #     axes[2, t].set_title(f"Orig Mask {t}")
+        #     axes[2, t].axis('off')
+        #
+        #     axes[3, t].imshow(masks_aug[t].cpu().numpy(), cmap='gray')
+        #     axes[3, t].set_title(f"Aug Mask {t}")
+        #     axes[3, t].axis('off')
+        #
+        # plt.tight_layout()
+        # plt.show()
+        # # ==================================================================
 
         return frames_aug, masks_aug
 
