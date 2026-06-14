@@ -23,6 +23,8 @@ from dataset import VFSSDataset
 from networks.vfss_model import VFSSModel
 from utils.visualize_training_progress import plot_training_progress
 from monai.losses import DiceCELoss
+from monai.metrics import DiceMetric
+from monai.networks.utils import one_hot
 
 
 def setup_logger(log_file_path: Path) -> logging.Logger:
@@ -153,7 +155,7 @@ def main() -> None:
     if not metrics_csv_path.exists():
         with open(metrics_csv_path, mode='w', newline='') as f:
             writer = csv.writer(f)
-            writer.writerow(["Epoch", "Train_Loss", "Val_Loss", "Duration_min"])
+            writer.writerow(["Epoch", "Train_Loss", "Val_Loss", "Val_Dice", "Duration_min"])
 
 
     if config.training.final_training:
@@ -204,10 +206,12 @@ def main() -> None:
 
     optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr, weight_decay=0.01)  # I could try a higher weight_decay than the default 0.01
 
+    val_dice_metric = DiceMetric(include_background=False, reduction="mean")
 
     start_epoch = 0
     train_losses = []
     val_losses = []
+    val_dice_scores = []
     best_val_loss = float('inf')
 
     latest_checkpoint_path = checkpoint_dir / "latest_checkpoint.pth"
@@ -224,6 +228,7 @@ def main() -> None:
         start_epoch = checkpoint["epoch"]
         train_losses = checkpoint.get("train_losses", [])
         val_losses = checkpoint.get("val_losses", [])
+        val_dice_scores = checkpoint.get("val_dices", [])
         best_val_loss = checkpoint.get("best_val_loss", float('inf'))
 
         logger.info(f"Resuming training from epoch {start_epoch + 1}...")
@@ -277,6 +282,7 @@ def main() -> None:
 
         # ----- VALIDATION -----
         avg_val_loss = None
+        avg_val_dice = None
         is_best = False
 
         # Calculate validation loss on validation data after gradient update for every epoch
@@ -300,33 +306,50 @@ def main() -> None:
 
                     total_epoch_val_loss += loss.item()
 
+                    # Get hard classes (0 or 1) for dice score calculation only
+                    val_preds = torch.argmax(logits, dim=1, keepdim=True)
+                    # Ensure mask has a channel dimension before one-hot encoding
+                    mask_for_metric = masks if masks.ndim == 5 else masks.unsqueeze(1)
+                    # One-hot encoding for MONAI's dice score calculation
+                    val_preds_onehot = one_hot(val_preds, num_classes=config.decoder.num_classes)
+                    masks_onehot = one_hot(mask_for_metric.long(), num_classes=config.decoder.num_classes)
+                    val_dice_metric(y_pred=val_preds_onehot, y=masks_onehot)
+
+
             avg_val_loss = total_epoch_val_loss / len(val_dataloader)
             val_losses.append(avg_val_loss)
 
+            avg_val_dice = val_dice_metric.aggregate().item()
+            val_dice_scores.append(avg_val_dice)
+            val_dice_metric.reset()
+
             epoch_duration = (time.time() - epoch_start_time) / 60  # in minutes
-            logger.info(f"Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f} | Duration: {epoch_duration:.2f} min")
+            logger.info(f"Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f} | Val Dice: {avg_val_dice:.4f} | Duration: {epoch_duration:.2f} min")
 
             # Update best model if the validation loss is the lowest so far
             if avg_val_loss < best_val_loss:
                 best_val_loss = avg_val_loss
                 is_best = True
-                logger.info(f"! - New best validation loss: {best_val_loss:.4f}")
+                logger.info(f"! - New best validation loss: {best_val_loss:.4f} (Dice: {avg_val_dice:.4f})")
 
         else:  # in this case no validation data, because of final_training=true
             epoch_duration = (time.time() - epoch_start_time) / 60  # in minutes
             logger.info(f"Train Loss: {avg_train_loss:.4f} | Duration: {epoch_duration:.2f} min")
 
 
-        plot_training_progress(train_losses, val_losses, checkpoint_dir)
+        plot_training_progress(train_losses, val_losses, val_dice_scores, checkpoint_dir)
 
         # Additionally, save metrics to CSV file
         with open(metrics_csv_path, mode='a', newline='') as f:
             writer = csv.writer(f)
             if avg_val_loss is not None:
                 val_loss_str = f"{avg_val_loss}"
+                val_dice_str = f"{avg_val_dice}"
             else:
                 val_loss_str = ""
-            writer.writerow([epoch + 1, f"{avg_train_loss}", val_loss_str, epoch_duration])
+                val_dice_str = ""
+            writer.writerow([epoch + 1, f"{avg_train_loss}", val_loss_str, val_dice_str, epoch_duration])
+
 
         checkpoint_data = {
             "epoch": epoch + 1,  # saves epoch number where training should restart from
@@ -335,6 +358,7 @@ def main() -> None:
             "scaler_state_dict": scaler.state_dict(),
             "train_losses": train_losses,
             "val_losses": val_losses,
+            "val_dices": val_dice_scores,
             "best_val_loss": best_val_loss
         }
 
