@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader
 from dataset import VFSSDataset
 from networks.vfss_model import VFSSModel
 from utils.visualize_training_progress import plot_training_progress
+from monai.losses import DiceCELoss
 
 
 def setup_logger(log_file_path: Path) -> logging.Logger:
@@ -78,6 +79,19 @@ def get_config_path(config_name: str) -> Path:
                                 f"Resolved absolute path: {absolute_path}")
 
     return absolute_path
+
+
+def count_parameters(model: nn.Module) -> int:
+    """
+    Counts the number of trainable parameters in a PyTorch model.
+
+    Args:
+        model (nn.Module): The PyTorch model or sub-module to inspect.
+
+    Returns:
+        int: The total number of parameters that require gradients.
+    """
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 
 def main() -> None:
@@ -159,12 +173,36 @@ def main() -> None:
     logger.info(f"Training on device: {device}")
 
 
-    criterion = nn.CrossEntropyLoss()  # TODO: zusätzlich Dice Loss verwenden -> Binary CE Loss if num_classes=2 else CE Loss implementieren? (evtl. Focal Loss, Anpassung des CE Loss bei class imbalance)
+    # ----- LOSS (DiceCE or only CE) -----
+    loss_type = config.training.loss
+
+    if loss_type == "DiceCE":
+        criterion = DiceCELoss(
+            include_background=False,  # Ignores the background class for the dice calculation
+            to_onehot_y=True,  # Converts a single-channel mask (0/1) into 2 binary channels to match the model's logits
+            softmax=True,  # Does Softmax inside the function
+            batch=True,  # as in nnU-Net (sums over the entire batch)
+            lambda_dice=1.0,  # 1:1 weighting between dice loss and CE loss
+            lambda_ce=1.0
+        )
+        logger.info("Loss: DiceCELoss with batch=True and 1:1 weighting")
+    elif loss_type in ["CrossEntropyLoss", "CE"]:
+        criterion = nn.CrossEntropyLoss()
+        logger.info("Loss: standard CrossEntropyLoss")
+    else:
+        raise ValueError(f"Unknown loss specified in config: {loss_type} (must be 'CrossEntropyLoss' or 'DiceCE')")
+    # ---------------
+
     # AMP (Automatic Mixed Precision)
     scaler = torch.amp.GradScaler(device='cuda')  # ensures that small gradients are not rounded to zero, but get multiplied with a large number to ensure they can be used for the backward pass
 
     vfss_model = VFSSModel(config).to(device)
-    optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr)
+    logger.info(f"Foundation model parameters: {count_parameters(vfss_model.foundation_model)}")
+    logger.info(f"Decoder parameters: {count_parameters(vfss_model.decoder)}")
+    logger.info(f"Mamba parameters: {count_parameters(vfss_model.temporal_model)}")
+    logger.info(f"Total trainable parameters: {count_parameters(vfss_model)}")
+
+    optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr, weight_decay=0.01)  # I could try a higher weight_decay than the default 0.01
 
 
     start_epoch = 0
@@ -207,7 +245,7 @@ def main() -> None:
         for batch in train_dataloader:
             frames, masks = batch  # frames: (16, T, H, W) <- batch_size=16 and T=Time=8 for example
 
-            # Move data to device (GPU/CPU)
+            # Move data to device (GPU)
             frames = frames.to(device)
             masks = masks.to(device)
 
@@ -217,6 +255,10 @@ def main() -> None:
                 first_run = False
 
             optimizer.zero_grad()  # resets accumulated old gradients from the previous batch
+
+            # Add dimension for MONAI's DiceCELoss: (B, T, H, W) -> (B, 1, T, H, W)
+            if isinstance(criterion, DiceCELoss):
+                masks = masks.unsqueeze(1)
 
             # during forward pass, autocast casts layers to fp16 or fp32, depending on the operation
             with torch.autocast(device_type=device.type, dtype=torch.float16):
@@ -247,6 +289,9 @@ def main() -> None:
                     frames, masks = batch
                     frames = frames.to(device)
                     masks = masks.to(device)
+
+                    if isinstance(criterion, DiceCELoss):
+                        masks = masks.unsqueeze(1)
 
                     # Forward pass (no backward pass)
                     with torch.autocast(device_type=device.type, dtype=torch.float16):
