@@ -169,7 +169,7 @@ class VFSSDataset(Dataset):
         This is important if final_training=true, which is used after cross-validation.
 
         Returns:
-            List[str]: A list of formatted video names, which are used for training or validation.
+            A list of formatted video names, which are used for training or validation.
         """
         with open(self.cv_splits_path, "r") as file:
             splits_data = json.load(file)
@@ -206,11 +206,11 @@ class VFSSDataset(Dataset):
         [2561, 2562, 2563, 2563]  <- padding if the video length is shorter than num_frames (video length is in this case 3)
 
         Args:
-            formatted_video_names (list[str]): List of video names belonging to the current split (e.g., train or val).
+            formatted_video_names: List of video names belonging to the current split (e.g., train or val).
                 Can also be a list of all video_names, if split="all" (final_training=true).
 
         Returns:
-            list[list[int]]: A list where each element is a list of absolute frame indices representing a single clip.
+            A list where each element is a list of absolute frame indices representing a single clip.
         """
         all_clips = []
 
@@ -424,11 +424,11 @@ class VFSSDataset(Dataset):
         augmentations like rotations would cause unnatural motion artifacts (e.g., jitter).
 
         Args:
-            frames (torch.Tensor): Normalized frames of shape (T, H, W).
-            masks (torch.Tensor): Segmentation masks of shape (T, H, W).
+            frames: Normalized frames of shape (T, H, W).
+            masks: Segmentation masks of shape (T, H, W).
 
         Returns:
-            tuple[torch.Tensor, torch.Tensor]: Augmented frames and masks, both of shape (T, H, W).
+            Augmented frames and masks, both of shape (T, H, W).
         """
         # # -----------------------------------------------------------
         # # Plot code (to plot original vs augmented frames and masks for a quick check)
