@@ -40,7 +40,7 @@ def plot_training_progress(train_losses: list[float], val_losses: list[float], v
     # Plots the dice score on the right y-axis
     if val_dices and len(val_dices) == len(train_losses):
         ax2 = ax1.twinx()  # Creates the second y-axis on the right
-        line3 = ax2.plot(epochs, val_dices, label="Validation Dice", color="green", linestyle="-.")[0]
+        line3 = ax2.plot(epochs, val_dices, label="Validation Dice", color="green", linestyle=":")[0]
         lines.append(line3)
 
         ax2.set_ylabel("Dice Score")
