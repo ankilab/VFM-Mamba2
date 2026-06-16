@@ -2,7 +2,7 @@ name: Run nnunet tests on all OS
 on:
   push:
     paths-ignore:
-      - '**.md'
+      - '../../readme.md'
 jobs:
 
   run-tests:

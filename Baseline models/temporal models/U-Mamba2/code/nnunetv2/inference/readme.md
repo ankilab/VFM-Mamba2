@@ -46,35 +46,36 @@ cons:
 - requires images to be present as files
 
 Example:
+
 ```python
-    from nnunetv2.paths import nnUNet_results, nnUNet_raw
-    import torch
-    from batchgenerators.utilities.file_and_folder_operations import join
-    from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
-    
-    # instantiate the nnUNetPredictor
-    predictor = nnUNetPredictor(
-        tile_step_size=0.5,
-        use_gaussian=True,
-        use_mirroring=True,
-        perform_everything_on_device=True,
-        device=torch.device('cuda', 0),
-        verbose=False,
-        verbose_preprocessing=False,
-        allow_tqdm=True
-    )
-    # initializes the network architecture, loads the checkpoint
-    predictor.initialize_from_trained_model_folder(
-        join(nnUNet_results, 'Dataset003_Liver/nnUNetTrainer__nnUNetPlans__3d_lowres'),
-        use_folds=(0,),
-        checkpoint_name='checkpoint_final.pth',
-    )
-    # variant 1: give input and output folders
-    predictor.predict_from_files(join(nnUNet_raw, 'Dataset003_Liver/imagesTs'),
-                                 join(nnUNet_raw, 'Dataset003_Liver/imagesTs_predlowres'),
-                                 save_probabilities=False, overwrite=False,
-                                 num_processes_preprocessing=2, num_processes_segmentation_export=2,
-                                 folder_with_segs_from_prev_stage=None, num_parts=1, part_id=0)
+    from nnunetv2 import nnUNet_results, nnUNet_raw
+import torch
+from batchgenerators.utilities.file_and_folder_operations import join
+from nnunetv2.inference import nnUNetPredictor
+
+# instantiate the nnUNetPredictor
+predictor = nnUNetPredictor(
+    tile_step_size=0.5,
+    use_gaussian=True,
+    use_mirroring=True,
+    perform_everything_on_device=True,
+    device=torch.device('cuda', 0),
+    verbose=False,
+    verbose_preprocessing=False,
+    allow_tqdm=True
+)
+# initializes the network architecture, loads the checkpoint
+predictor.initialize_from_trained_model_folder(
+    join(nnUNet_results, 'Dataset003_Liver/nnUNetTrainer__nnUNetPlans__3d_lowres'),
+    use_folds=(0,),
+    checkpoint_name='checkpoint_final.pth',
+)
+# variant 1: give input and output folders
+predictor.predict_from_files(join(nnUNet_raw, 'Dataset003_Liver/imagesTs'),
+                             join(nnUNet_raw, 'Dataset003_Liver/imagesTs_predlowres'),
+                             save_probabilities=False, overwrite=False,
+                             num_processes_preprocessing=2, num_processes_segmentation_export=2,
+                             folder_with_segs_from_prev_stage=None, num_parts=1, part_id=0)
 ```
 
 Instead if giving input and output folders you can also give concrete files. If you give concrete files, there is no 
@@ -128,19 +129,19 @@ cons:
 - unsuited for large number of images as all images must be held in RAM
 
 ```python
-    from nnunetv2.imageio.simpleitk_reader_writer import SimpleITKIO
+    from nnunetv2 import SimpleITKIO
 
-    img, props = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_147_0000.nii.gz')])
-    img2, props2 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_146_0000.nii.gz')])
-    img3, props3 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_145_0000.nii.gz')])
-    img4, props4 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_144_0000.nii.gz')])
-    # we do not set output files so that the segmentations will be returned. You can of course also specify output
-    # files instead (no return value on that case)
-    ret = predictor.predict_from_list_of_npy_arrays([img, img2, img3, img4],
-                                                    None,
-                                                    [props, props2, props3, props4],
-                                                    None, 2, save_probabilities=False,
-                                                    num_processes_segmentation_export=2)
+img, props = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_147_0000.nii.gz')])
+img2, props2 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_146_0000.nii.gz')])
+img3, props3 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_145_0000.nii.gz')])
+img4, props4 = SimpleITKIO().read_images([join(nnUNet_raw, 'Dataset003_Liver/imagesTs/liver_144_0000.nii.gz')])
+# we do not set output files so that the segmentations will be returned. You can of course also specify output
+# files instead (no return value on that case)
+ret = predictor.predict_from_list_of_npy_arrays([img, img2, img3, img4],
+                                                None,
+                                                [props, props2, props3, props4],
+                                                None, 2, save_probabilities=False,
+                                                num_processes_segmentation_export=2)
 ```
 
 ## Predicting a single npy array

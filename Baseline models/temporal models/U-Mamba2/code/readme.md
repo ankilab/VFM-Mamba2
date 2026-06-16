@@ -6,9 +6,9 @@ Leaderboard: [ToothFairy 3](https://toothfairy3.grand-challenge.org/challenge-wi
 
 ## Description
 <div style="justify-content:center">
-  <img alt="U-Mamba2 overall diagram" src="./documentation/assets/umamba2_overall.png" width="60%" />
+  <img alt="U-Mamba2 overall diagram" src="documentation/assets/umamba2_overall.png" width="60%" />
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img alt="U-Mamba2 block" src="./documentation/assets/umamba2_block.png" width="33%" /> 
+  <img alt="U-Mamba2 block" src="documentation/assets/umamba2_block.png" width="33%" /> 
 </div>
 
 We propose U-Mamba2 which combines the features of U-Net and Mamba2 to efficiently capture global information, in the scope of the ODIN challenges. 
