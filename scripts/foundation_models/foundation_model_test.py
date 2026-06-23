@@ -63,9 +63,6 @@ def extract_dinov2_features(image_tensor: torch.Tensor, model_name: str = "dinov
         torch.Tensor: Spatial feature map of shape (B, embed_dim, H_patches, W_patches).
             For dinov2_vitb14 with 518x518 input: (B, 768, 37, 37).
     """
-    # Patch size is always 14 for all DINOv2 variants
-    patch_size = 14
-
     # Load pretrained DINOv2 from torch.hub (downloads automatically on first run)
     model = torch.hub.load("facebookresearch/dinov2", model_name)
     model.eval()
@@ -74,7 +71,7 @@ def extract_dinov2_features(image_tensor: torch.Tensor, model_name: str = "dinov
     model.to(device)
     image_tensor = image_tensor.to(device)
 
-    # Input size must be divisible by patch_size (14).
+    # Input size must be divisible by patch_size (14).  Patch size is always 14 for DINOv2
     # 518 = 14 * 37 is the standard DINOv2 evaluation resolution.
     target_size = 518
     image_tensor = F.interpolate(image_tensor, size=(target_size, target_size), mode="bilinear", align_corners=False)
