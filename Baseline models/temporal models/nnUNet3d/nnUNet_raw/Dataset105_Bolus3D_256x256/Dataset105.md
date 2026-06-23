@@ -10,7 +10,7 @@ The script [prepare_nnUNet_dataset.py](../../prepare_nnUNet_dataset.py) has been
 to create the nnUNet_raw/Dataset105_Bolus3D_256x256 data. I did not create a 2D nnUNet 
 dataset for [nnUNet_raw](../../../../frame-by-frame%20models/nnUNet2d/nnUNet_raw), but 
 only a nnUNet 3D dataset <Dataset105_Bolus3D_256x256>, because training with a patch_size
-of 1 in the z-dimension, should be more or less equivalent to train the 2d nnUNet.
+of 1 in the z-dimension, should be equivalent to train the 2d nnUNet.
 
 ## Different configurations during training
 
@@ -28,14 +28,53 @@ This is explained in detail in [nnUNetPlans Configurations for different patch s
 
 ### Training the different patch_size configurations
 To train the different patch_size configurations the batch script 
-[run_training_array.sh](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/batch_script_and_logs/run_training_array.sh)
+[run_training_array.sh](../../nnUNet_results/wrong_data_augmentation_Dataset105_Bolus3D_256x256/bash_script_and_logs/run_training_array.sh)
 is an array batch script, which performs a 1D Grid search over the different patch_sizes (in z-dimension) as described 
 by the configs.
 
 The array has a length of 30 to train the 6 configurations * 5 folds per configuration.
 
 Additionally, the batch script can just be run again after all 30 array jobs have been done and will automatically 
-resume only the nnUnet trainings, which are done finished yet to get to 1000 epochs for all configurations and folds.
+resume only the nnUnet trainings, which are not finished yet to get to 1000 epochs for all configurations and folds.
+
+
+### Venv change to use editable installation instead of nnunet directly
+```bash
+conda activate dl_env_nnunet
+
+# Uninstall the standard pip version of nnunetv2
+pip uninstall nnunetv2
+
+cd "master_thesis/Baseline\ models/temporal\ models/nnUNet3d/nnUNet_source_code/"
+# Install editable installation
+pip install -e .
+```
+
+## Modifications to the original code
+
+Changes are identical to the changes that have been made to the original nnunetv2 code, as can be seen in 
+[Dataset105.md](../nnUNet3d/nnUNet_raw/Dataset105_Bolus3D_256x256/Dataset105.md).
+
+- Adjustments were made to the data augmentation strategies to align with the requirements of the VFSS videos
+   via a custom trainer 
+    [nnUNetTrainer_VFSS.py](../../nnUNet_source_code/nnunetv2/training/nnUNetTrainer/variants/nnUNetTrainer_VFSS.py).
+
+- The function `crop_to_nonzero` in ``nnunetv2/preprocessing/cropping/cropping.py`` was replaced 
+  with a bypass that returns the original data without cropping.
+
+
+
+# Appendix (Old training with wrong data augmentation)
+nnUNet has been trained with using the nnUNet framework directly using ``pip install nnunetv2``.
+Version nnunetv2 2.6.4.
+
+The new training with the corrected data augmentation via a custom trainer is trained via editable
+installation of nnUNet: 'pip install -e' and the explanation can be found above this appendix section.
+
+This section describes how nnUNet has been modified for training before the correction of the data augmentation.
+Therefore, this section is not relevant anymore. The result of this training is saved here:
+[wrong_data_augmentation_Dataset105_Bolus3D_256x256](../../nnUNet_results/wrong_data_augmentation_Dataset105_Bolus3D_256x256)
+
 
 
 ## nnUNet Changes:
@@ -74,8 +113,6 @@ This successfully worked as can be seen in [dataset_fingerprint.json](../../nnUN
 and [nnUNetPlans.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/nnUNetPlans.json), because the image sizes
 now stay at 256x256.
 
-
-### Change of the gaussian_blur mode to let nnUNetv2 also work with patch_size [1,256,256] and [2,256,256]
 
 **Data Augmentation Patch: `replicate` vs. `reflect` mode Padding**
 
