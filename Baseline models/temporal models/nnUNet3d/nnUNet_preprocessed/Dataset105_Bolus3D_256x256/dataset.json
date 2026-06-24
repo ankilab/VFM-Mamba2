@@ -1,0 +1,11 @@
+{
+    "channel_names": {
+        "0": "grayscale_xray"
+    },
+    "labels": {
+        "background": 0,
+        "bolus": 1
+    },
+    "numTraining": 133,
+    "file_ending": ".nii.gz"
+}
