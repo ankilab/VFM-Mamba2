@@ -3,7 +3,7 @@ from pathlib import Path
 
 def plot_training_progress(train_losses: list[float], val_losses: list[float], val_dices: list[float], save_dir: Path) -> None:
     """
-    Plots the training and validation loss over epochs and saves it as a PNG file.
+    Plots the training and validation loss over epochs and saves it as a PNG and PDF file.
     Includes a secondary y-axis for the validation dice score.
 
     Overwrites the existing plot after every epoch to update the plot.
@@ -12,7 +12,7 @@ def plot_training_progress(train_losses: list[float], val_losses: list[float], v
         train_losses: List of training losses per epoch.
         val_losses: List of validation losses per epoch. Can be empty if final_training=True.
         val_dices: List of validation Dice scores per epoch.
-        save_dir: Directory where the plot (training_progress.png) will be saved.
+        save_dir: Directory where the plots (training_progress.png and .pdf) will be saved.
     """
     # subplots to handle two y-axes
     fig, ax1 = plt.subplots(figsize=(10, 6))
@@ -56,6 +56,12 @@ def plot_training_progress(train_losses: list[float], val_losses: list[float], v
 
     save_dir.mkdir(parents=True, exist_ok=True)
 
-    save_path = save_dir / "training_progress.png"
-    plt.savefig(save_path, bbox_inches="tight")
+    # Save as PNG
+    png_path = save_dir / "training_progress.png"
+    plt.savefig(png_path, bbox_inches="tight")
+
+    # Save as PDF (vector graphics)
+    pdf_path = save_dir / "training_progress.pdf"
+    plt.savefig(pdf_path, format="pdf", bbox_inches="tight")
+
     plt.close()
