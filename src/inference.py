@@ -428,7 +428,9 @@ def main() -> None:
     dataset_base = src_dir.parent / "Datasets" / "corrected_dataset_raw_256x256"
     dev_base = dataset_base / "dev"
     test_base = dataset_base / "test"
-    checkpoints_base = src_dir / "checkpoints" / config_path.stem
+
+    nf_folder = f"nf{config.training.num_frames}"
+    checkpoints_base = src_dir / "checkpoints" / config_path.stem / nf_folder
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}")

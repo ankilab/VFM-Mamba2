@@ -135,11 +135,11 @@ def main() -> None:
 
     # Create directory in checkpoints with the same name of the config yaml file to save the model weights
     base_dir = Path(__file__).resolve().parent
+    nf_folder = f"nf{config.training.num_frames}"
     if config.training.final_training:
-        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / "final_training"
+        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / nf_folder / "final_training"
     else:
-        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / f"fold{fold_idx}"
-
+        checkpoint_dir = base_dir / "checkpoints" / config_path.stem / nf_folder / f"fold{fold_idx}"
 
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     # Sets up logger to write into log file and into terminal
