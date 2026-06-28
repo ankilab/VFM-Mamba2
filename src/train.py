@@ -119,11 +119,20 @@ def main() -> None:
                         help="Optional (not allowed if final_training=true in the config yaml file): Fold index for "
                              "cross validation, e.g. 0")
 
+    # Catch arguments as overrides to change the num_frames tag easily in the bash script without creating a new config file for each num_frames test
+    parser.add_argument("overrides", nargs=argparse.REMAINDER,
+                        help="OmegaConf overrides, e.g. training.num_frames=8")
+
     args = parser.parse_args()
 
     fold_idx = args.fold
     config_path = get_config_path(args.config)
     config = OmegaConf.load(config_path)
+
+    # If additional arguments like training.num_frames=8 have been set, the config object gets overwritten to be up to date
+    if args.overrides:
+        cli_config = OmegaConf.from_dotlist(args.overrides)
+        config = OmegaConf.merge(config, cli_config)
 
     # Validate consistency between fold_idx argument and final_training parameter in the yaml file
     if config.training.final_training and fold_idx is not None:
