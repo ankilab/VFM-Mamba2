@@ -8,30 +8,48 @@ Two modes:
             Results are written to src/checkpoints/<config>/final_training/inference/
 
 For each video, predicted masks are saved as NIfTI volumes and a 3D dice score is computed.
-Inference uses a stride-1 sliding window of config.training.num_frames frames (identical to training), 
-with softmax probabilities averaged across overlapping clips.
-Normalization is identical to training (per-video Z-score or rescale to [0, 1], depending on config.training.normalization).
 
-For every processed video the following files are written into the inference folder:
+Two inference approaches are available (selected via --approach):
+    - sliding_window: a stride-1 sliding window of config.training.num_frames frames (identical to training),
+      with softmax probabilities averaged across overlapping clips.
+    - full_video: the entire video is fed through the model in a single forward pass (no windowing), so the
+      temporal model (Mamba) sees the complete sequence as one clip.
+Validation runs both approaches by default (to compare and select on the cross-validation results). Test inference
+requires committing to a single approach via --approach, so the test score cannot be cherry-picked.
+Normalization is identical to training (rescale to [0, 1], depending on config.training.normalization).
+
+Each inference folder contains one subfolder per executed approach:
+    inference/sliding_window/
+    inference/full_video/
+
+For every processed video the following files are written into each approach subfolder:
     <video>_pred.nii.gz: predicted bolus mask volume (class labels, 0=background, 1=bolus, ...)
     <video>_gt.nii.gz: ground-truth mask volume (optional, see SAVE_GT_VOLUME)
     <video>_img.nii.gz: raw grayscale image volume (optional, see SAVE_IMAGE_VOLUME)
 
-Additionally, each inference folder gets an dice_scores_per_video.csv, which includes one dice score per video
-plus a final MEAN row over all videos. If inference runs on all 5 folds, the config folder receives a text file
-mean_dice_over_all_folds.txt, which includes the mean dice score over all 5 folds.
+Additionally, each approach subfolder gets a dice_scores_per_video.csv, which includes the dice score and the
+inference time per video plus a final MEAN row over all videos. If inference runs on all 5 folds, the config folder receives
+mean_dice_over_all_folds.csv, with one row per approach holding its mean dice score over all 5 folds.
 
 Usage:
-    python inference.py base_config 0  # validation inference for fold 0
-    python inference.py base_config  # validation inference for all 5 folds
-    python inference.py base_config --test  # test inference (needs final_training checkpoint)
+    python inference.py base_config 0  # validation for fold 0, all auto-discovered nf<N> variants (both approaches)
+    python inference.py base_config  # validation for all 5 folds and all auto-discovered nf<N> variants
+    python inference.py base_config --approach full_video  # validation, only the full-video approach
+    python inference.py base_config --test --approach sliding_window --override training.num_frames=8  # test (pick ONE approach + ONE nf)
     python inference.py base_config 2 --checkpoint latest  # use latest instead of best checkpoint
+    python inference.py base_config 0 --override training.num_frames=8  # validation, only the nf8 checkpoints
+
+Note on num_frames: training.num_frames selects the checkpoint subfolder (nf<N>) and the sliding-window clip length.
+It can be overridden per run with --override training.num_frames=<N> (e.g. 1/4/8/12). If it is NOT overridden,
+validation inference auto-discovers every trained nf<N> folder under the config and runs them all.
+--test always requires an explicit num_frames so the test score is never selected across nf variants. --test needs final_training checkpoint
 """
 
 import argparse
 import csv
 import json
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 import numpy as np
@@ -52,6 +70,7 @@ SAVE_PRED_VOLUME = True
 # off at False to save storage:
 SAVE_GT_VOLUME = False
 SAVE_IMAGE_VOLUME = False
+
 
 
 def get_config_path(config_name: str) -> Path:
@@ -146,7 +165,7 @@ def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
     """
     frames = raw_volume.astype(np.float32)
 
-    # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented
+    # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented out
     # if config.training.normalization == "ZScoreNormalization":
     #     mean = frames.mean()
     #     std = frames.std()
@@ -165,31 +184,35 @@ def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
 @torch.no_grad()
 def _predict_clip_probs(model: VFSSModel, clip: np.ndarray, device: torch.device) -> np.ndarray:
     """
-    Runs the model on a single clip and returns the per-frame softmax probabilities.
+    Runs the model on a single clip of arbitrary length and returns the per-frame softmax probabilities.
+
+    The clip can be a short sliding-window clip or an entire video: the temporal model (Mamba) handles arbitrary
+    sequence lengths, so the temporal length T is simply whatever is passed in. Note that feeding a whole video uses
+    more memory than a short clip (longer Mamba sequence), especially for spatio-temporal / patch-based strategies.
 
     Args:
         model: Trained VFSSModel in eval mode.
-        clip: Normalized float32 array of shape (num_frames, H, W).
+        clip: Normalized float32 array of shape (T, H, W).
         device: Torch device to run inference on.
 
     Returns:
-        float32 array of shape (num_classes, num_frames, H, W) with class probabilities.
+        float32 array of shape (num_classes, T, H, W) with class probabilities.
     """
-    x = torch.from_numpy(clip).float().unsqueeze(0).to(device)  # (1, num_frames, H, W)
+    x = torch.from_numpy(clip).float().unsqueeze(0).to(device)  # (1, T, H, W)
 
     # Could try AMP if VRAM becomes a problem:
     # with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=(device.type=="cuda")):
-    #     logits = model(x)  # (1, num_classes, num_frames, H, W)
+    #     logits = model(x)  # (1, num_classes, T, H, W)
 
-    logits = model(x)  # (1, num_classes, num_frames, H, W)
+    logits = model(x)  # (1, num_classes, T, H, W)
 
     # Softmax is computed in float32 for numerical stability
-    probs = torch.softmax(logits.float(), dim=1)[0]  # (num_classes, num_frames, H, W)
+    probs = torch.softmax(logits.float(), dim=1)[0]  # (num_classes, T, H, W)
     return probs.cpu().numpy()
 
 
 @torch.no_grad()
-def predict_video(model: VFSSModel, frames: np.ndarray, device: torch.device, num_frames: int) -> np.ndarray:
+def predict_video_sliding_window(model: VFSSModel, frames: np.ndarray, device: torch.device, num_frames: int) -> np.ndarray:
     """
     Runs the model over a full video using a stride-1 sliding window and averages the predictions.
 
@@ -299,35 +322,38 @@ def save_nifti(volume_thw: np.ndarray, out_path: Path) -> None:
     sitk.WriteImage(image, str(out_path))
 
 
-def write_dice_csv(out_dir: Path, results: list[tuple[str, float]]) -> float:
+def write_dice_csv(out_dir: Path, results: list[tuple[str, float, float]]) -> float:
     """
-    Writes the per-video Dice scores to dice_scores_per_video.csv and appends a MEAN row.
+    Writes the per-video Dice scores and inference times to dice_scores_per_video.csv and appends a MEAN row.
 
     Args:
         out_dir: Directory the CSV is written to.
-        results: List of (video_name, dice) tuples.
+        results: List of (video_name, dice, inference_time_s) tuples.
 
     Returns:
         The mean Dice score across all videos (0.0 if results is empty).
     """
     results_sorted = sorted(results)
-    mean_dice = sum(dice_score for _, dice_score in results_sorted) / len(results_sorted) if results_sorted else 0.0
+    n = len(results_sorted)
+    mean_dice = sum(dice_score for _, dice_score, _ in results_sorted) / n if n else 0.0
+    mean_time = sum(t for _, _, t in results_sorted) / n if n else 0.0
 
     csv_path = out_dir / "dice_scores_per_video.csv"
     with open(csv_path, mode="w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["video_name", "dice"])
-        for video_name, dice in results_sorted:
-            writer.writerow([video_name, f"{dice}"])
-        writer.writerow(["MEAN", f"{mean_dice}"])
+        writer.writerow(["video_name", "dice", "inference_time_s"])
+        for video_name, dice, inference_time in results_sorted:
+            writer.writerow([video_name, f"{dice}", f"{inference_time}"])
+        writer.writerow(["MEAN", f"{mean_dice}", f"{mean_time}"])
 
     return mean_dice
 
 
 def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Path, config: DictConfig,
-                  device: torch.device, out_dir: Path, remap_255_to_1: bool) -> float:
+                  device: torch.device, out_dir: Path, remap_255_to_1: bool,
+                  approaches_to_run: list[str]) -> dict[str, float]:
     """
-    Runs inference over a set of videos and writes predictions and the dice scores CSV.
+    Runs inference over a set of videos with the requested approach(es) and writes predictions and the dice scores CSV.
 
     Args:
         model: Trained VFSSModel in eval mode.
@@ -335,45 +361,70 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
         base_path: The base directory containing the 'imgs' and 'masks' subfolders for these videos.
         config: OmegaConf config object.
         device: Torch device.
-        out_dir: Output directory for the inference results. Will be created if missing.
+        out_dir: Output directory for the inference results. One subfolder per requested approach is created inside it.
         remap_255_to_1: Whether to remap mask value 255 to label 1.
+        approaches_to_run: Which approaches to run; a subset of ("sliding_window", "full_video").
 
     Returns:
-        Mean dice score across the processed videos.
+        Mapping from approach name to its mean dice score across the videos.
     """
-    if out_dir.exists() and any(out_dir.iterdir()):
-        print(f"Output directory '{out_dir.name}' already contains files.")
-        print(f"Existing predictions and CSV files will be overwritten!\n")
-        if input("Press Enter to continue, any other key to abort: ") != "":
-            print("Aborting.")
-            sys.exit(0)
+    num_frames = config.training.num_frames
 
-    # Create output directory
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # One output subfolder per requested approach
+    sub_dirs = {name: out_dir / name for name in approaches_to_run}
+
+    # Overwrite check across the approach subfolders (only ask once)
+    for sub_dir in sub_dirs.values():
+        if sub_dir.exists() and any(sub_dir.iterdir()):
+            print(f"Output directory '{sub_dir}' already contains files.")
+            print(f"Existing predictions and CSV files will be overwritten!\n")
+            if input("Press Enter to continue, any other key to abort: ") != "":
+                print("Aborting.")
+                sys.exit(0)
+            break
+
+    # Create the output subfolders
+    for sub_dir in sub_dirs.values():
+        sub_dir.mkdir(parents=True, exist_ok=True)
 
     num_classes = config.decoder.num_classes
-    results = []
+    results = {name: [] for name in approaches_to_run}  # approach name -> list of (video_name, dice_score, inference_time_s)
     for i, (video_name, frame_indices) in enumerate(sorted(videos.items())):
         raw_volume, gt_volume = load_video_volumes(frame_indices, base_path, remap_255_to_1)
         frames_normalized = normalize_volume(raw_volume, config)
-        pred_volume = predict_video(model, frames_normalized, device, config.training.num_frames)
 
-        dice_score = foreground_dice(pred_volume, gt_volume, num_classes)
-        results.append((video_name, dice_score))
+        stem = Path(video_name).stem  # removes file ending if present
+        log_line = f"[{i + 1}/{len(videos)}] {video_name}: {len(frame_indices)} frames"
+        for name in approaches_to_run:
+            start_time = time.perf_counter()
+            if name == "sliding_window":
+                # stride-1 sliding window of num_frames frames (temporal ensemble over overlapping clips)
+                pred_volume = predict_video_sliding_window(model, frames_normalized, device, num_frames)
+            elif name == "full_video":
+                # entire video as one clip (no windowing); per-frame argmax over the softmax probs
+                pred_volume = _predict_clip_probs(model, frames_normalized, device).argmax(axis=0).astype(np.uint8)
+            else:
+                raise ValueError(f"Unknown inference approach: '{name}'. Use 'sliding_window' or 'full_video'.")
+            inference_time = time.perf_counter() - start_time
 
-        stem = Path(video_name).stem  # removes .mp4 ending if present
-        if SAVE_PRED_VOLUME:
-            save_nifti(pred_volume, out_dir / f"{stem}_pred.nii.gz")
-        if SAVE_GT_VOLUME:
-            save_nifti(gt_volume, out_dir / f"{stem}_gt.nii.gz")
-        if SAVE_IMAGE_VOLUME:
-            save_nifti(raw_volume, out_dir / f"{stem}_img.nii.gz")
+            dice_score = foreground_dice(pred_volume, gt_volume, num_classes)
+            results[name].append((video_name, dice_score, inference_time))
 
-        print(f"[{i + 1}/{len(videos)}] {video_name}: {len(frame_indices)} frames -> 3D Dice score: {dice_score}")
+            if SAVE_PRED_VOLUME:
+                save_nifti(pred_volume, sub_dirs[name] / f"{stem}_pred.nii.gz")
+            if SAVE_GT_VOLUME:
+                save_nifti(gt_volume, sub_dirs[name] / f"{stem}_gt.nii.gz")
+            if SAVE_IMAGE_VOLUME:
+                save_nifti(raw_volume, sub_dirs[name] / f"{stem}_img.nii.gz")
 
-    mean_dice = write_dice_csv(out_dir, results)
-    print(f"----> Mean Dice: {mean_dice} | All dice scores and the mean dice score are saved to: {out_dir}")
-    return mean_dice
+            log_line += f" -> {name} 3D Dice: {dice_score} ({inference_time:.2f}s)"
+        print(log_line)
+
+    mean_dices = {}
+    for name in approaches_to_run:
+        mean_dices[name] = write_dice_csv(sub_dirs[name], results[name])
+        print(f"---> [{name}] Mean Dice: {mean_dices[name]} | Saved to: {sub_dirs[name]}")
+    return mean_dices
 
 
 def load_model_checkpoint(model: VFSSModel, checkpoint_dir: Path, which: str, device: torch.device) -> None:
@@ -405,8 +456,12 @@ def main() -> None:
     Validation mode (default): runs over the given fold, or all 5 folds if no fold is provided.
     Test mode (--test): runs over the test set using the final_training checkpoint.
 
+    num_frames handling: if training.num_frames is set via --override, only that nf<N> variant runs. Otherwise
+    (validation only) all trained nf<N> checkpoint folders under the config are auto-discovered and run through.
+    --test requires an explicit num_frames so the test score cannot be selected across nf variants.
+
     Raises:
-        ValueError: If the --test flag is combined with a fold argument.
+        ValueError: If --test is combined with a fold argument, or --test without an explicit num_frames override.
         FileNotFoundError: If required checkpoints or data files are missing.
     """
     parser = argparse.ArgumentParser(description="VFSS inference on validation folds or the test set.")
@@ -418,25 +473,46 @@ def main() -> None:
                         help="Run inference on the test set using the final_training checkpoint.")
     parser.add_argument("--checkpoint", choices=["best", "latest"], default="best",
                         help="Which checkpoint to load (default: best).")
+    parser.add_argument("--approach", choices=["sliding_window", "full_video", "both"], default=None,
+                        help="Which inference approach(es) to run. Validation: defaults to 'both'. "
+                             "Test (--test): must be a single approach (sliding_window or full_video); 'both' is "
+                             "rejected so the test score cannot be cherry-picked after the fact (test-set selection).")
+    parser.add_argument("--override", nargs="*", default=[], metavar="KEY=VALUE",
+                        help="OmegaConf overrides applied to the loaded config (mirrors train.py), e.g. "
+                             "training.num_frames=8. num_frames selects both the nf<N> checkpoint folder and the "
+                             "sliding-window clip length, so one config can be reused for nf1/nf4/nf8/nf12.")
     args = parser.parse_args()
 
     if args.test and args.fold is not None:
         raise ValueError("The fold argument is not allowed together with --test (test uses the final_training model).")
 
+    if args.test and args.approach in (None, "both"):
+        raise ValueError(
+            "Test inference requires committing to a single --approach (sliding_window or full_video). "
+            "Running both approaches on the test set and reporting the better score would be cheating. "
+            "Decide which approach wins on the 5-fold validation results first."
+        )
+
+    # Resolve which approaches to run. Validation defaults to 'both'; for --test a single approach was enforced above.
+    approach = args.approach or "both"
+    approaches_to_run = ["sliding_window", "full_video"] if approach == "both" else [approach]
+
     config_path = get_config_path(args.config)
     config = OmegaConf.load(config_path)
+
+    # Apply overrides (e.g. training.num_frames=8), identical to train.py, so a single config can be reused for
+    # different num_frames. This determines both the nf<N> checkpoint folder and the sliding-window clip length below.
+    if args.override:
+        config = OmegaConf.merge(config, OmegaConf.from_dotlist(args.override))
 
     src_dir = Path(__file__).resolve().parent
     dataset_base = src_dir.parent / "Datasets" / "corrected_dataset_raw_256x256"
     dev_base = dataset_base / "dev"
     test_base = dataset_base / "test"
-
-    nf_folder = f"nf{config.training.num_frames}"
-    checkpoints_base = src_dir / "checkpoints" / config_path.stem / nf_folder
+    config_checkpoints_dir = src_dir / "checkpoints" / config_path.stem
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}")
-    print(f"Config: {config_path.stem}")
     print(f"Checkpoint: {args.checkpoint}")
 
 
@@ -448,60 +524,94 @@ def main() -> None:
     model = VFSSModel(config).to(device)
     is_corrected_dataset = (dataset_base.name == "corrected_dataset_raw_256x256")
 
-    if args.test:
-        # Inference on the TEST dataset using the final_training checkpoint
-        checkpoint_dir = checkpoints_base / "final_training"
-        print(f"\nInference and dice score calculation on the TEST dataset (final_training)")
-        load_model_checkpoint(model, checkpoint_dir, args.checkpoint, device)
-
-        # Retrieves all frame indices of the test set and sorts them
-        test_frame_indices = sorted(int(p.stem) for p in (test_base / "imgs").glob("*.png"))
-
-        # Initialization of a test_videos dict. Keys: video names; Values: List of all belonging frame indices (per video name)
-        # Example: {"Pt265_Visit1_fixed_014_002.mp4": [102, 103, 104, 105, ...], "Pt1526_Visit1_fixed_000.mp4": [501, 502, 503], ...}
-        test_videos: dict[str, list[int]] = defaultdict(list)
-        # Fill the test_videos dict:
-        for frame_idx in test_frame_indices:
-            test_videos[frame_to_video[frame_idx]].append(frame_idx)
-
-
-        run_inference(model, dict(test_videos), test_base, config, device, checkpoint_dir / "inference", is_corrected_dataset)
+    # Determine which num_frames variant(s) to run:
+    #   - if training.num_frames was set via --override -> exactly that one
+    #   - else (validation only) -> auto-discover all trained nf<N> folders under the config's checkpoint dir
+    # For --test a single num_frames is required (like --approach) so the test score cannot be selected across nf.
+    num_frames_overridden = any(o.split("=", 1)[0].strip() == "training.num_frames" for o in args.override)
+    if num_frames_overridden:
+        num_frames_list = [int(config.training.num_frames)]
+    elif args.test:
+        raise ValueError(
+            "Test inference requires committing to a single num_frames via --override training.num_frames=<N> "
+            "(the value you selected on the validation results). Auto-running all nf<N> variants on the test set "
+            "and reporting the best would be test-set model selection (cheating)."
+        )
     else:
-        # Inference on the VALIDATION dataset using one or all of the five folds (cross-validation)
-        with open(dataset_base / "splits_final.json", "r") as f:
-            splits = json.load(f)
+        num_frames_list = sorted(
+            int(p.name[2:]) for p in config_checkpoints_dir.glob("nf*")
+            if p.is_dir() and p.name[2:].isdigit()
+        )
+        if not num_frames_list:
+            raise FileNotFoundError(
+                f"No nf<N> checkpoint folders found under {config_checkpoints_dir}. Train first or pass "
+                f"--override training.num_frames=<N>."
+            )
+    print(f"num_frames variant(s) to run: {num_frames_list}")
 
-        folds = [args.fold] if args.fold is not None else list(range(5))  # 5 because of the used 5-fold cross-validation
-        fold_means = []
+    for num_frames in num_frames_list:
+        config.training.num_frames = num_frames  # drives both the nf<N> folder and the sliding-window clip length
+        checkpoints_base = config_checkpoints_dir / f"nf{num_frames}"
+        print(f"\n===== {config_path.stem}/nf{num_frames} =====")
 
-        for fold in folds:
-            checkpoint_dir = checkpoints_base / f"fold{fold}"
-            print(f"Inference on the validation set (5-fold cross-validation): fold {fold}")
+        if args.test:
+            # Inference on the TEST dataset using the final_training checkpoint
+            checkpoint_dir = checkpoints_base / "final_training"
+            print(f"Inference on the TEST dataset: {config_path.stem}/nf{num_frames}/final_training")
             load_model_checkpoint(model, checkpoint_dir, args.checkpoint, device)
 
+            # Retrieves all frame indices of the test set and sorts them
+            test_frame_indices = sorted(int(p.stem) for p in (test_base / "imgs").glob("*.png"))
 
-            # val_video_names: List of all video names of the validation videos for this fold
-            # Reformat the video_names from e.g. video_P4769-Visit1-fixed-002 to P4769_Visit1_fixed_002 (removing video_
-            # prefix and changing '-' to '_', since this is the necessary format in dataset_split_overview.csv
-            val_video_names = [name.replace("video_", "").replace("-", "_") + '.mp4' for name in splits[fold]["val"]]
+            # Initialization of a test_videos dict. Keys: video names; Values: List of all belonging frame indices (per video name)
+            # Example: {"Pt265_Visit1_fixed_014_002.mp4": [102, 103, 104, 105, ...], "Pt1526_Visit1_fixed_000.mp4": [501, 502, 503], ...}
+            test_videos: dict[str, list[int]] = defaultdict(list)
+            # Fill the test_videos dict:
+            for frame_idx in test_frame_indices:
+                test_videos[frame_to_video[frame_idx]].append(frame_idx)
 
-            videos = {}
-            for video_name in val_video_names:
-                frame_indices = sorted(df[df["video_name"] == video_name]["frame_idx"].tolist())
-                videos[video_name] = frame_indices
+                run_inference(model, dict(test_videos), test_base, config, device, checkpoint_dir / "inference",
+                              is_corrected_dataset, approaches_to_run)
+        else:
+            # Inference on the VALIDATION dataset using one or all of the five folds (cross-validation)
+            with open(dataset_base / "splits_final.json", "r") as f:
+                splits = json.load(f)
 
+            folds = [args.fold] if args.fold is not None else list(range(5))  # 5 because of the used 5-fold cross-validation
+            fold_means = defaultdict(list)  # approach name -> per-fold mean dice scores
 
-            fold_base_path = dev_base / f"fold{fold}"
-            mean_dice = run_inference(model, videos, fold_base_path, config, device,
-                                      checkpoint_dir / "inference", is_corrected_dataset)
-            fold_means.append(mean_dice)
+            for fold in folds:
+                checkpoint_dir = checkpoints_base / f"fold{fold}"
+                print(f"Inference on the validation set: {config_path.stem}/nf{num_frames}/fold{fold}")
+                load_model_checkpoint(model, checkpoint_dir, args.checkpoint, device)
 
-        if len(fold_means) == 5:
-            result_text = f"Overall mean dice score across {len(fold_means)} folds: {np.mean(fold_means)}"
-            print(result_text)
-            # Save result text as txt file into the main folder of the folds
-            with open(checkpoints_base / "mean_dice_over_all_folds.txt", "w") as f:
-                f.write(result_text)
+                # val_video_names: List of all video names of the validation videos for this fold
+                # Reformat the video_names from e.g. video_P4769-Visit1-fixed-002 to P4769_Visit1_fixed_002 (removing
+                # video_ prefix and changing '-' to '_', since this is the necessary format in dataset_split_overview.csv)
+                val_video_names = [name.replace("video_", "").replace("-", "_") + '.mp4' for name in splits[fold]["val"]]
+
+                videos = {}
+                for video_name in val_video_names:
+                    frame_indices = sorted(df[df["video_name"] == video_name]["frame_idx"].tolist())
+                    videos[video_name] = frame_indices
+
+                fold_base_path = dev_base / f"fold{fold}"
+                mean_dices = run_inference(model, videos, fold_base_path, config, device,
+                                           checkpoint_dir / "inference", is_corrected_dataset, approaches_to_run)
+                for approach_name, mean_dice in mean_dices.items():
+                    fold_means[approach_name].append(mean_dice)
+
+            if len(folds) == 5:
+                # One row per approach with its mean dice score across all 5 folds.
+                csv_path = checkpoints_base / "mean_dice_over_all_folds.csv"
+                with open(csv_path, "w", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["approach", "mean_dice_over_all_folds"])
+                    for approach_name, means in fold_means.items():
+                        overall_mean = float(np.mean(means))
+                        writer.writerow([approach_name, f"{overall_mean}"])
+                        print(f"Overall mean dice score across {len(means)} folds [{approach_name}]: {overall_mean}")
+                print(f"Saved per-approach mean dice scores to: {csv_path}")
 
 
 if __name__ == "__main__":
