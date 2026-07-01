@@ -146,12 +146,14 @@ def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
     """
     frames = raw_volume.astype(np.float32)
 
-    if config.training.normalization == "ZScoreNormalization":
-        mean = frames.mean()
-        std = frames.std()
-        frames -= mean
-        frames /= (max(std, 1e-8))
-    elif config.training.normalization == "RescaleTo01":
+    # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented
+    # if config.training.normalization == "ZScoreNormalization":
+    #     mean = frames.mean()
+    #     std = frames.std()
+    #     frames -= mean
+    #     frames /= (max(std, 1e-8))
+
+    if config.training.normalization == "RescaleTo01":
         # Scaling to [0, 1] range for 8-bit input images (0-255)
         frames = frames / 255.0
     else:

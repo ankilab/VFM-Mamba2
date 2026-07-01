@@ -103,9 +103,10 @@ class VFSSDataset(Dataset):
         df = pd.read_csv(self.frame_vid_relationship_csv_path)
         self.frame_to_video_mapping = dict(zip(df['frame_idx'], df['video_name']))
 
+        # Disabled ZScoreNormalization, because  the foundation models need RescaleTo01 normalization!
         # Calculate mean and stddev for every video in case of normalization: "ZScoreNormalization"
-        if self.config.training.normalization == "ZScoreNormalization":
-            self.video_stats = self._calculate_video_stats(important_video_names)
+        # if self.config.training.normalization == "ZScoreNormalization":
+        #     self.video_stats = self._calculate_video_stats(important_video_names)
 
         # Build augmentation pipeline once (only used during training)
         if self.apply_data_augmentation:
@@ -395,19 +396,21 @@ class VFSSDataset(Dataset):
         Raises:
             ValueError: If the normalization scheme in config is not supported.
         """
-        if self.config.training.normalization == "ZScoreNormalization":
-            # ZScoreNormalization is the same normalization that has been used with the baseline nnU-Net
-            # https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/preprocessing/normalization/default_normalization_schemes.py
-            # ZScoreNormalization has to be done over the whole video (not for the clip or frame), therefore the values
-            # are calculated in the init method for each video (nnU-Net loads the whole video, normalizes it as a whole,
-            # and then it extracts the patches)
-            video_stats = self.video_stats[video_name]
-            mean = video_stats["mean"]
-            std = video_stats["std"]
+        # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented
+        # if self.config.training.normalization == "ZScoreNormalization":
+        #     # ZScoreNormalization is the same normalization that has been used with the baseline nnU-Net
+        #     # https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/preprocessing/normalization/default_normalization_schemes.py
+        #     # ZScoreNormalization has to be done over the whole video (not for the clip or frame), therefore the values
+        #     # are calculated in the init method for each video (nnU-Net loads the whole video, normalizes it as a whole,
+        #     # and then it extracts the patches)
+        #     video_stats = self.video_stats[video_name]
+        #     mean = video_stats["mean"]
+        #     std = video_stats["std"]
+        #
+        #     frames -= mean
+        #     frames /= (max(std, 1e-8))
 
-            frames -= mean
-            frames /= (max(std, 1e-8))
-        elif self.config.training.normalization == "RescaleTo01":
+        if self.config.training.normalization == "RescaleTo01":
             # Scaling to [0, 1] range for 8-bit input images (0-255)
             frames = frames / 255.0
         else:
@@ -532,6 +535,12 @@ class VFSSDataset(Dataset):
                 p_per_channel=0.5, benchmark=True
             ), apply_probability=0.2
         ))
+
+        # NR: Moved to here (now directly after the GaussianBlur) so that GaussianNoise and GaussianBlur stay per-frame
+        # (2D, no blurring/leaking across the time axis), while brightness/contrast/low-res/gamma run in 3D (uniform per clip).
+        if do_dummy_2d_data_aug:
+            transforms.append(Convert2DTo3DTransform())
+
         transforms.append(RandomTransform(
             MultiplicativeBrightnessTransform(
                 multiplier_range=BGContrast((0.75, 1.25)),
@@ -547,11 +556,6 @@ class VFSSDataset(Dataset):
                 p_per_channel=1
             ), apply_probability=0.15
         ))
-
-        # NR: Moved to here
-        if do_dummy_2d_data_aug:
-            transforms.append(Convert2DTo3DTransform())
-
 
         transforms.append(RandomTransform(
             SimulateLowResolutionTransform(
