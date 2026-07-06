@@ -35,7 +35,7 @@ class nnUNetTrainer_VFSS(nnUNetTrainer):
     def __init__(self, plans: dict, configuration: str, fold: int, dataset_json: dict,
                  device: torch.device = torch.device('cuda')):
         super().__init__(plans, configuration, fold, dataset_json, device)
-        # self.num_epochs = 500
+        self.num_epochs = 200
 
 
     # Original code: https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/training/nnUNetTrainer/nnUNetTrainer.py#L472
@@ -121,7 +121,7 @@ class nnUNetTrainer_VFSS(nnUNetTrainer):
             )
         )
 
-        # NR: This Convert2DTo3DTransform has been moved further down, such that e.g. GaussianBlurTransform does not
+        # NR: This Convert2DTo3DTransform has been moved further down, such that GaussianBlurTransform does not
         # operate along the time dimension.
         # if do_dummy_2d_data_aug:
         #     transforms.append(Convert2DTo3DTransform())
@@ -141,6 +141,14 @@ class nnUNetTrainer_VFSS(nnUNetTrainer):
                 p_per_channel=0.5, benchmark=True
             ), apply_probability=0.2
         ))
+
+
+        # NR: Moved to here. Therefore, GaussianNoise and GaussianBlur stay per-frame (2D, no blurring/leaking
+        # across the time axis), while brightness/contrast/low-res/gamma run in 3D (uniform per clip).
+        if do_dummy_2d_data_aug:
+            transforms.append(Convert2DTo3DTransform())
+
+
         transforms.append(RandomTransform(
             MultiplicativeBrightnessTransform(
                 multiplier_range=BGContrast((0.75, 1.25)),
@@ -156,11 +164,6 @@ class nnUNetTrainer_VFSS(nnUNetTrainer):
                 p_per_channel=1
             ), apply_probability=0.15
         ))
-
-        # NR: Moved to here
-        if do_dummy_2d_data_aug:
-            transforms.append(Convert2DTo3DTransform())
-
 
         transforms.append(RandomTransform(
             SimulateLowResolutionTransform(
