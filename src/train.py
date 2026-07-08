@@ -223,6 +223,10 @@ def main() -> None:
     val_dice_scores = []
     best_val_loss = float('inf')
 
+    early_stopping_patience = config.training.get("early_stopping_patience", 50)
+    epochs_no_improve = 0
+
+
     latest_checkpoint_path = checkpoint_dir / "latest_checkpoint.pth"
     best_checkpoint_path = checkpoint_dir / "best_checkpoint.pth"
 
@@ -239,6 +243,7 @@ def main() -> None:
         val_losses = checkpoint.get("val_losses", [])
         val_dice_scores = checkpoint.get("val_dices", [])
         best_val_loss = checkpoint.get("best_val_loss", float('inf'))
+        epochs_no_improve = checkpoint.get("epochs_no_improve", 0)
 
         logger.info(f"Resuming training from epoch {start_epoch + 1}...")
     else:
@@ -339,7 +344,16 @@ def main() -> None:
             if avg_val_loss < best_val_loss:
                 best_val_loss = avg_val_loss
                 is_best = True
-                logger.info(f"! - New best validation loss: {best_val_loss:.4f} (Dice: {avg_val_dice:.4f})")
+                epochs_no_improve = 0  # Reset counter for early stopping
+                logger.info(f"! - New best validation loss: {best_val_loss:.4f} (2d Dice (not 3d): {avg_val_dice:.4f})")
+            else:
+                epochs_no_improve += 1
+                logger.info(f"Early Stopping counter: {epochs_no_improve}/{early_stopping_patience}")
+
+            # Check early stopping condition
+            if epochs_no_improve >= early_stopping_patience:
+                logger.info(f"Early stopping triggered! No improvement in the validation loss for {early_stopping_patience} epochs.")
+                break  # Exit the training loop
 
         else:  # in this case no validation data, because of final_training=true
             epoch_duration = (time.time() - epoch_start_time) / 60  # in minutes
@@ -368,7 +382,8 @@ def main() -> None:
             "train_losses": train_losses,
             "val_losses": val_losses,
             "val_dices": val_dice_scores,
-            "best_val_loss": best_val_loss
+            "best_val_loss": best_val_loss,
+            "epochs_no_improve": epochs_no_improve  # Save counter for early-stopping
         }
 
         # Overwrites checkpoint after every epoch with current state
