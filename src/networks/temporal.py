@@ -49,11 +49,11 @@ class TemporalModel(nn.Module):
         ValueError: If Mamba version is not 1, 2, or 3.
     """
 
-    def __init__(self, config: DictConfig) -> None:
+    def __init__(self, config: DictConfig, embedding_dim) -> None:
         super().__init__()
 
         mamba_version = config.mamba.version
-        d_model = config.foundation_model.embedding_dim
+        d_model = embedding_dim
         d_state = config.mamba.d_state
         d_conv  = config.mamba.d_conv
         expand  = config.mamba.expand

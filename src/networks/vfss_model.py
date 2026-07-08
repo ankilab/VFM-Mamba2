@@ -28,8 +28,10 @@ class VFSSModel(nn.Module):
         self.skip_connections = config.decoder.skip_connections
 
         self.foundation_model = FoundationModel(config)
-        self.temporal_model = TemporalModel(config)
-        self.decoder = Decoder(config)
+
+        embedding_dim = self.foundation_model.embedding_dim  # e.g. 256 for MedSAM
+        self.temporal_model = TemporalModel(config, embedding_dim)
+        self.decoder = Decoder(config, embedding_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """

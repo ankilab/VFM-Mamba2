@@ -26,7 +26,7 @@ def _create_conv_block(in_channels: int, out_channels: int) -> nn.Sequential:  #
     """
     return nn.Sequential(
         nn.Conv2d(in_channels, out_channels, kernel_size=3, padding="same"),
-        nn.BatchNorm2d(out_channels),
+        nn.BatchNorm2d(out_channels),  # batchnorm because convolutional
         nn.ReLU(inplace=True),
         nn.Conv2d(out_channels, out_channels, kernel_size=3, padding="same"),
         nn.BatchNorm2d(out_channels),
@@ -35,7 +35,7 @@ def _create_conv_block(in_channels: int, out_channels: int) -> nn.Sequential:  #
 
 
 class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
-    def __init__(self, config: DictConfig) -> None:
+    def __init__(self, config: DictConfig, embedding_dim) -> None:
         """
         Initialization for the 2D decoder to generate segmentation masks from Mamba features.
 
@@ -46,7 +46,6 @@ class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
         """
         super().__init__()
 
-        embedding_dim = config.foundation_model.embedding_dim
         do_skip_connection_foundation_model = config.decoder.skip_connections.from_foundation_model
         do_skip_connection_raw_img = config.decoder.skip_connections.from_raw_image
         self.num_classes = config.decoder.num_classes
