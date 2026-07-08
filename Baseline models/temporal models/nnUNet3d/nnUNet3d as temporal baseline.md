@@ -55,7 +55,7 @@ Quite an interesting line during preprocessing (see [nnUNetPlans.json](nnUNet_pr
         512
     ]
 
--> So the median shape in z-direction seems to be 37, which probably means that there are median 37 images per video.
+-> So the median shape in z-direction seems to be 37, which means that there are in median 37 images per video.
 
 ## 4. Step: Train nnUNet
 
@@ -67,6 +67,16 @@ nnUNetv2_train 103 3d_fullres 0 --npz
 nnUNetv2_train 103 3d_fullres 1 --npz ; nnUNetv2_train 103 3d_fullres 2 --npz ; nnUNetv2_train 103 3d_fullres 3 --npz ; nnUNetv2_train 103 3d_fullres 4 --npz
 
 
-### Custom Trainer
+# Custom Trainer (venv change)
 Instead of changing the source code in nnunetv2 directly, it would be better
 scientific practice to create a custom trainer for nnUNet.
+
+Therefore a new custom trainer has been created now. See custom trainer here:
+[nnUNetTrainer_VFSS.py](nnUNet_source_code/nnunetv2/training/nnUNetTrainer/variants/nnUNetTrainer_VFSS.py)
+
+This custom trainer is important for the corrected data augmentation,
+specifically to have only data augmentation, which makes sense in 
+the context of VFSS videos.
+
+Changes explained in:
+[Dataset105.md](nnUNet_raw/Dataset105_Bolus3D_256x256/Dataset105.md).

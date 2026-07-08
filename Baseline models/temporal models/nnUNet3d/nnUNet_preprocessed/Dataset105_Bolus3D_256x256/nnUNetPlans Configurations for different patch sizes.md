@@ -3,7 +3,7 @@
 In Dataset105, I am using 256x256 sized images.
 
 
-Added multiple configurations in [nnUNetPlans.json](nnUNetPlans.json):
+Added multiple configurations in [nnUNetPlans.json](nnUNetPlans_old.json):
 
 ## All configurations - patch size depth z = [1...32]
 
@@ -15,6 +15,7 @@ The configurations 3d_fullres_z_depth1 till 3d_fullres_z_depth32 with the follow
 - [2, 256, 256]
 - [4, 256, 256]
 - [8, 256, 256]
+- [12, 256, 256]
 - [16, 256, 256]
 - [32, 256, 256]
 
@@ -22,7 +23,7 @@ The first number is the z-dimension, i.e. how many images are used in one patch 
 the patch_size [8, 256, 256] means, that 8 successive 256x256 images are used from the stacked video.
 
 
-Those configurations have been added to [nnUNetPlans.json](nnUNetPlans.json). They are called
+Those configurations have been added to [nnUNetPlans.json](nnUNetPlans_old.json). They are called
 3d_fullres_b16_p1, 3d_fullres_b16_p2, ..., 3d_fullres_b16_p32. This means I am using a batch
 size of 16 and a patch size in z-dimension from 1 to 32 as described above.
 
