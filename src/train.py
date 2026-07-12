@@ -245,6 +245,10 @@ def main() -> None:
         best_val_loss = checkpoint.get("best_val_loss", float('inf'))
         epochs_no_improve = checkpoint.get("epochs_no_improve", 0)
 
+        if epochs_no_improve >= early_stopping_patience:
+            logger.info("The early stopping limit has already been reached in a previous run. Terminating script.")
+            return
+
         logger.info(f"Resuming training from epoch {start_epoch + 1}...")
     else:
         logger.info(f"Starting new training, because no checkpoint was found.\nCreated new checkpoint directory: {checkpoint_dir}")
@@ -353,6 +357,21 @@ def main() -> None:
             # Check early stopping condition
             if epochs_no_improve >= early_stopping_patience:
                 logger.info(f"Early stopping triggered! No improvement in the validation loss for {early_stopping_patience} epochs.")
+
+                checkpoint_data = {
+                    "epoch": epoch + 1,  # saves epoch number where training should restart from
+                    "model_state_dict": vfss_model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scaler_state_dict": scaler.state_dict(),
+                    "train_losses": train_losses,
+                    "val_losses": val_losses,
+                    "val_dices": val_dice_scores,
+                    "best_val_loss": best_val_loss,
+                    "epochs_no_improve": epochs_no_improve  # Save counter for early-stopping
+                }
+                # Overwrites checkpoint after every epoch with current state
+                torch.save(checkpoint_data, latest_checkpoint_path)
+
                 break  # Exit the training loop
 
         else:  # in this case no validation data, because of final_training=true
