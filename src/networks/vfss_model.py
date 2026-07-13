@@ -30,7 +30,7 @@ class VFSSModel(nn.Module):
         self.foundation_model = FoundationModel(config)
 
         embedding_dim = self.foundation_model.embedding_dim  # e.g. 256 for MedSAM
-        self.temporal_model = TemporalModel(config, embedding_dim)
+        self.temporal_model = TemporalModel(config, embedding_dim, self.foundation_model.feature_map_size)
         self.decoder = Decoder(config, embedding_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
