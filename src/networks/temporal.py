@@ -224,6 +224,7 @@ class TemporalModel(nn.Module):
 
 
             # Padding, only in the case that H or W are not divisible by patch_size, such that the full feature map is used
+            # MedSAM's 64x64 for example does not need it, but DINOv2 37x37 needs it (37x37 -> 40x40 -> 40/8= 5x5 (patch_size=8)
             pad_h = (self.patch_size - H % self.patch_size) % self.patch_size
             pad_w = (self.patch_size - W % self.patch_size) % self.patch_size
             if pad_h > 0 or pad_w > 0:
