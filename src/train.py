@@ -234,7 +234,7 @@ def main() -> None:
     if latest_checkpoint_path.exists():
         logger.info(f"Checkpoint found! Loading: {latest_checkpoint_path}")
         checkpoint = torch.load(latest_checkpoint_path, map_location=device, weights_only=False)
-        vfss_model.load_state_dict(checkpoint["model_state_dict"])
+        vfss_model.load_state_dict(checkpoint["model_state_dict"], strict=False)  # strict False because the frozen foundation model weights are not saved anymore
         optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         scaler.load_state_dict(checkpoint["scaler_state_dict"])
 
@@ -358,9 +358,15 @@ def main() -> None:
             if epochs_no_improve >= early_stopping_patience:
                 logger.info(f"Early stopping triggered! No improvement in the validation loss for {early_stopping_patience} epochs.")
 
+                # Filters out frozen parameters (like frozen foundation models) but retains trainable parameters and BatchNorm buffers
+                model_params = dict(vfss_model.named_parameters())
+                storage_optimized_state_dict = {  # frozen foundation model weights are not part of this state dict anymore
+                    k: v for k, v in vfss_model.state_dict().items()
+                    if (k not in model_params) or (model_params[k].requires_grad)
+                }
                 checkpoint_data = {
                     "epoch": epoch + 1,  # saves epoch number where training should restart from
-                    "model_state_dict": vfss_model.state_dict(),
+                    "model_state_dict": storage_optimized_state_dict,
                     "optimizer_state_dict": optimizer.state_dict(),
                     "scaler_state_dict": scaler.state_dict(),
                     "train_losses": train_losses,
@@ -393,9 +399,15 @@ def main() -> None:
             writer.writerow([epoch + 1, f"{avg_train_loss}", val_loss_str, val_dice_str, epoch_duration])
 
 
+        # Filters out frozen parameters (like frozen foundation models) but retains trainable parameters and BatchNorm buffers
+        model_params = dict(vfss_model.named_parameters())
+        storage_optimized_state_dict = {  # frozen foundation model weights are not part of this state dict anymore
+            k: v for k, v in vfss_model.state_dict().items()
+            if (k not in model_params) or (model_params[k].requires_grad)
+        }
         checkpoint_data = {
             "epoch": epoch + 1,  # saves epoch number where training should restart from
-            "model_state_dict": vfss_model.state_dict(),
+            "model_state_dict": storage_optimized_state_dict,
             "optimizer_state_dict": optimizer.state_dict(),
             "scaler_state_dict": scaler.state_dict(),
             "train_losses": train_losses,

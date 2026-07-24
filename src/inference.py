@@ -421,7 +421,7 @@ def load_model_checkpoint(model: VFSSModel, checkpoint_dir: Path, which: str, de
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
-    model.load_state_dict(checkpoint["model_state_dict"])
+    model.load_state_dict(checkpoint["model_state_dict"], strict=False)  # strict False because the frozen foundation model weights are not saved anymore
     model.eval()
 
 
