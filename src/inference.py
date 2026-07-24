@@ -7,7 +7,8 @@ Two modes:
     Test: Runs inference on the held-out test set using the final_training checkpoint.
             Results are written to src/checkpoints/<config>/final_training/inference/
 
-For each video, predicted masks are saved as NIfTI volumes and a 3D dice score is computed.
+For each video, predicted masks are saved as NIfTI volumes and several metrics (3D Dice, Precision, Recall, HD95,
+NSD, connected components, mean 2D Dice, and frame-to-frame 2D Dice difference) are computed.
 
 Two inference approaches are available (selected via --approach):
     - sliding_window: a stride-1 sliding window of config.training.num_frames frames (identical to training),
@@ -27,9 +28,11 @@ For every processed video the following files are written into each approach sub
     <video>_gt.nii.gz: ground-truth mask volume (optional, see SAVE_GT_VOLUME)
     <video>_img.nii.gz: raw grayscale image volume (optional, see SAVE_IMAGE_VOLUME)
 
-Additionally, each approach subfolder gets a dice_scores_per_video.csv, which includes the dice score and the
-inference time per video plus a final MEAN row over all videos. If inference runs on all 5 folds, the config folder receives
-mean_dice_over_all_folds.csv, with one row per approach holding its mean dice score over all 5 folds.
+Additionally, each approach subfolder gets a metrics_per_video.csv, which includes all of the computed metrics and the
+inference time per video plus a final MEAN row over all videos. If inference runs on all 5 folds, the config folder
+receives mean_metrics_over_all_folds.csv, with one row per approach holding its mean of every metric over all 5 folds.
+The metrics are computed by the shared src/evaluation_metrics.py module, so they are directly comparable to nnU-Net and
+U-Mamba2 baselines.
 
 Usage:
     python inference.py base_config 0  # validation for fold 0, all auto-discovered nf<N> variants (both approaches)
@@ -59,6 +62,7 @@ import SimpleITK as sitk
 from PIL import Image
 from omegaconf import OmegaConf, DictConfig
 from networks.vfss_model import VFSSModel
+from evaluation_metrics import compute_video_metrics, aggregate_metrics, PER_VIDEO_METRIC_KEYS
 
 
 # --- Output configuration ---
@@ -164,7 +168,6 @@ def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
         ValueError: If the normalization scheme in the config is not supported.
     """
     frames = raw_volume.astype(np.float32)
-
     # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented out
     # if config.training.normalization == "ZScoreNormalization":
     #     mean = frames.mean()
@@ -175,6 +178,11 @@ def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
     if config.training.normalization == "RescaleTo01":
         # Scaling to [0, 1] range for 8-bit input images (0-255)
         frames = frames / 255.0
+    elif config.training.normalization == "MinMaxNormalization":
+        # Min-max normalization to strictly span the [0, 1] range completely
+        min_val = frames.min()
+        max_val = frames.max()
+        frames = (frames - min_val) / max(max_val - min_val, 1e-8)
     else:
         raise ValueError(f"Unknown normalization mode: {config.training.normalization}")
 
@@ -266,46 +274,6 @@ def predict_video_sliding_window(model: VFSSModel, frames: np.ndarray, device: t
     return prob_sum.argmax(axis=0).astype(np.uint8)  # (T, H, W)
 
 
-def foreground_dice(pred_volume: np.ndarray, gt_volume: np.ndarray, num_classes: int) -> float:
-    """
-    Computes the hard foreground Dice score between predicted and ground-truth label volumes.
-
-    This metric computes a single global dice score over the entire video volume (all T*H*W voxels), instead of
-    averaging individual per-frame dice scores. Therefore, this ensures strict comparability with the nnU-Net
-    3d_fullres evaluation scheme.
-
-    The dice score is computed per foreground class (label >= 1) over the whole video volume and is then averaged across
-    the foreground classes (for the binary bolus task with num_classes=2 this is simply the bolus Dice). If a
-    foreground class is absent in both prediction and ground truth, its Dice is defined as 1.0.
-
-    Args:
-        pred_volume: Predicted class labels of shape (T, H, W).
-        gt_volume: Ground-truth class labels of shape (T, H, W).
-        num_classes: Total number of classes including background.
-
-    Returns:
-        Mean foreground Dice score in [0, 1].
-    """
-    dice_per_class = []
-    for class_idx in range(1, num_classes):  # background (class=0) is always omitted to strictly compute foreground dice
-        # Retrieve binary masks for the current class
-        pred_cls = (pred_volume == class_idx)
-        gt_cls = (gt_volume == class_idx)
-
-        # 3D Dice: sum over the whole volume (T*H*W), not per frame, to match nnU-Net's volumetric evaluation.
-        # Denominator is the union of A (prediction) and B (ground truth)
-        denominator = pred_cls.sum() + gt_cls.sum()
-        if denominator == 0:
-            dice_per_class.append(1.0)  # class absent in both -> perfect agreement
-        else:
-            # Numerator is the intersection between A and B, therefore the logical AND is used
-            intersection = (pred_cls & gt_cls).sum()
-            dice_per_class.append(2.0 * intersection / denominator)  # Dice coefficient formula
-
-    # If multiple foreground classes exists (num_classes > 2), the mean dice score over these classes is returned
-    return float(np.mean(dice_per_class)) if dice_per_class else 0.0
-
-
 def save_nifti(volume_thw: np.ndarray, out_path: Path) -> None:
     """
     Saves a (T, H, W) volume as a NIfTI file.
@@ -322,38 +290,46 @@ def save_nifti(volume_thw: np.ndarray, out_path: Path) -> None:
     sitk.WriteImage(image, str(out_path))
 
 
-def write_dice_csv(out_dir: Path, results: list[tuple[str, float, float]]) -> float:
+def write_metrics_csv(out_dir: Path, results: list[tuple[str, dict[str, float], float]]) -> dict[str, float]:
     """
-    Writes the per-video Dice scores and inference times to dice_scores_per_video.csv and appends a MEAN row.
+    Writes the per-video metrics and inference times to metrics_per_video.csv and appends a NaN-aware MEAN row.
+
+    The columns show the calculated metrics (see src/evaluation_metrics.py PER_VIDEO_METRIC_KEYS) followed by the
+    inference time. The MEAN row averages every column NaN-aware, so a video whose boundary metrics are undefined
+    does not invalidate the mean.
 
     Args:
         out_dir: Directory the CSV is written to.
-        results: List of (video_name, dice, inference_time_s) tuples.
+        results: List of (video_name, metrics_dict, inference_time_s) tuples.
 
     Returns:
-        The mean Dice score across all videos (0.0 if results is empty).
+        The NaN-aware mean of every metric (plus inference_time_s) across all videos ({} if results is empty).
     """
-    results_sorted = sorted(results)
-    n = len(results_sorted)
-    mean_dice = sum(dice_score for _, dice_score, _ in results_sorted) / n if n else 0.0
-    mean_time = sum(t for _, _, t in results_sorted) / n if n else 0.0
+    results_sorted = sorted(results, key=lambda r: r[0])  # Sort based on the video name
 
-    csv_path = out_dir / "dice_scores_per_video.csv"
+    csv_path = out_dir / "metrics_per_video.csv"
     with open(csv_path, mode="w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["video_name", "dice", "inference_time_s"])
-        for video_name, dice, inference_time in results_sorted:
-            writer.writerow([video_name, f"{dice}", f"{inference_time}"])
-        writer.writerow(["MEAN", f"{mean_dice}", f"{mean_time}"])
+        writer.writerow(["video_name"] + PER_VIDEO_METRIC_KEYS + ["inference_time_s"])
+        for video_name, metrics, inference_time in results_sorted:
+            writer.writerow([video_name] + [f"{metrics[k]}" for k in PER_VIDEO_METRIC_KEYS] + [f"{inference_time}"])
 
-    return mean_dice
+        if not results_sorted:
+            return {}
+
+        # NaN-aware mean metrics over all videos (the inference time is added to the dict to use the aggregate_metrics function just once)
+        per_video_with_time = [{**metrics, "inference_time_s": inference_time} for _, metrics, inference_time in results_sorted]
+        mean_metrics = aggregate_metrics(per_video_with_time)
+        writer.writerow(["MEAN"] + [f"{mean_metrics[k]}" for k in PER_VIDEO_METRIC_KEYS] + [f"{mean_metrics['inference_time_s']}"])
+
+    return mean_metrics
 
 
 def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Path, config: DictConfig,
                   device: torch.device, out_dir: Path, remap_255_to_1: bool,
-                  approaches_to_run: list[str]) -> dict[str, float]:
+                  approaches_to_run: list[str]) -> dict[str, dict[str, float]]:
     """
-    Runs inference over a set of videos with the requested approach(es) and writes predictions and the dice scores CSV.
+    Runs inference over a set of videos with the requested approach(es) and writes predictions and the metrics CSV.
 
     Args:
         model: Trained VFSSModel in eval mode.
@@ -366,7 +342,7 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
         approaches_to_run: Which approaches to run; a subset of ("sliding_window", "full_video").
 
     Returns:
-        Mapping from approach name to its mean dice score across the videos.
+        Mapping from approach name to its NaN-aware mean metrics dict across the videos.
     """
     num_frames = config.training.num_frames
 
@@ -388,7 +364,7 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
         sub_dir.mkdir(parents=True, exist_ok=True)
 
     num_classes = config.decoder.num_classes
-    results = {name: [] for name in approaches_to_run}  # approach name -> list of (video_name, dice_score, inference_time_s)
+    results = {name: [] for name in approaches_to_run}  # approach name -> list of (video_name, metrics_dict, inference_time_s)
     for i, (video_name, frame_indices) in enumerate(sorted(videos.items())):
         raw_volume, gt_volume = load_video_volumes(frame_indices, base_path, remap_255_to_1)
         frames_normalized = normalize_volume(raw_volume, config)
@@ -407,8 +383,8 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
                 raise ValueError(f"Unknown inference approach: '{name}'. Use 'sliding_window' or 'full_video'.")
             inference_time = time.perf_counter() - start_time
 
-            dice_score = foreground_dice(pred_volume, gt_volume, num_classes)
-            results[name].append((video_name, dice_score, inference_time))
+            metrics = compute_video_metrics(pred_volume, gt_volume, num_classes)
+            results[name].append((video_name, metrics, inference_time))
 
             if SAVE_PRED_VOLUME:
                 save_nifti(pred_volume, sub_dirs[name] / f"{stem}_pred.nii.gz")
@@ -417,14 +393,21 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
             if SAVE_IMAGE_VOLUME:
                 save_nifti(raw_volume, sub_dirs[name] / f"{stem}_img.nii.gz")
 
-            log_line += f" -> {name} 3D Dice: {dice_score} ({inference_time:.2f}s)"
+            log_line += (f" -> {name} 3D Dice: {metrics['3d_dice']} | HD95: {metrics['hd95']} | "
+                         f"NSD: {metrics['nsd']} | Con. Comp. Mean: {metrics['pred_mean_components_per_frame']:.2f} "
+                         f"(Std: {metrics['pred_std_components_per_frame']:.2f}) | Inference time: {inference_time:.2f}s")
         print(log_line)
 
-    mean_dices = {}
+    mean_metrics = {}
     for name in approaches_to_run:
-        mean_dices[name] = write_dice_csv(sub_dirs[name], results[name])
-        print(f"---> [{name}] Mean Dice: {mean_dices[name]} | Saved to: {sub_dirs[name]}")
-    return mean_dices
+        mean_metrics[name] = write_metrics_csv(sub_dirs[name], results[name])
+        summary = mean_metrics[name]
+        if summary:
+            print(f"---> [{name}] Mean 3D Dice: {summary['3d_dice']} | Mean HD95: {summary['hd95']} | "
+                  f"Mean NSD: {summary['nsd']} | Con. Comp. Mean: {summary['pred_mean_components_per_frame']:.2f}"
+                  f" | Saved to: {sub_dirs[name]}")
+    return mean_metrics
+
 
 
 def load_model_checkpoint(model: VFSSModel, checkpoint_dir: Path, which: str, device: torch.device) -> None:
@@ -570,7 +553,7 @@ def main() -> None:
             for frame_idx in test_frame_indices:
                 test_videos[frame_to_video[frame_idx]].append(frame_idx)
 
-                run_inference(model, dict(test_videos), test_base, config, device, checkpoint_dir / "inference",
+            run_inference(model, dict(test_videos), test_base, config, device, checkpoint_dir / "inference",
                               is_corrected_dataset, approaches_to_run)
         else:
             # Inference on the VALIDATION dataset using one or all of the five folds (cross-validation)
@@ -578,7 +561,7 @@ def main() -> None:
                 splits = json.load(f)
 
             folds = [args.fold] if args.fold is not None else list(range(5))  # 5 because of the used 5-fold cross-validation
-            fold_means = defaultdict(list)  # approach name -> per-fold mean dice scores
+            fold_means = defaultdict(list)  # approach name -> per-fold mean metric dicts
 
             for fold in folds:
                 checkpoint_dir = checkpoints_base / f"fold{fold}"
@@ -596,22 +579,25 @@ def main() -> None:
                     videos[video_name] = frame_indices
 
                 fold_base_path = dev_base / f"fold{fold}"
-                mean_dices = run_inference(model, videos, fold_base_path, config, device,
-                                           checkpoint_dir / "inference", is_corrected_dataset, approaches_to_run)
-                for approach_name, mean_dice in mean_dices.items():
-                    fold_means[approach_name].append(mean_dice)
+                mean_metrics = run_inference(model, videos, fold_base_path, config, device,
+                                             checkpoint_dir / "inference", is_corrected_dataset, approaches_to_run)
+                for approach_name, metrics_dict in mean_metrics.items():
+                    fold_means[approach_name].append(metrics_dict)
 
             if len(folds) == 5:
-                # One row per approach with its mean dice score across all 5 folds.
-                csv_path = checkpoints_base / "mean_dice_over_all_folds.csv"
+                # One row per approach with its NaN-aware mean of every metric across all 5 folds.
+                csv_path = checkpoints_base / "mean_metrics_over_all_folds.csv"
+                metric_columns = PER_VIDEO_METRIC_KEYS + ["inference_time_s"]
                 with open(csv_path, "w", newline="") as f:
                     writer = csv.writer(f)
-                    writer.writerow(["approach", "mean_dice_over_all_folds"])
-                    for approach_name, means in fold_means.items():
-                        overall_mean = float(np.mean(means))
-                        writer.writerow([approach_name, f"{overall_mean}"])
-                        print(f"Overall mean dice score across {len(means)} folds [{approach_name}]: {overall_mean}")
-                print(f"Saved per-approach mean dice scores to: {csv_path}")
+                    writer.writerow(["approach"] + metric_columns)
+                    for approach_name, per_fold_dicts in fold_means.items():
+                        overall = aggregate_metrics(per_fold_dicts)
+                        writer.writerow([approach_name] + [f"{overall[k]}" for k in metric_columns])
+                        print(f"Overall metrics across {len(per_fold_dicts)} folds [{approach_name}]: \n"
+                              f"3D Dice={overall['3d_dice']} | HD95={overall['hd95']} | NSD={overall['nsd']} | "
+                              f"Con. Comp. Mean={overall['pred_mean_components_per_frame']}")
+                print(f"Saved per-approach mean metrics to: {csv_path}")
 
 
 if __name__ == "__main__":
