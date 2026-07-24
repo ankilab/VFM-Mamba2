@@ -13,7 +13,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from omegaconf import DictConfig
 
-def _create_conv_block(in_channels: int, out_channels: int) -> nn.Sequential:  # TODO could also make static method and put inside of Decoder class alternatively
+def _create_conv_block(in_channels: int, out_channels: int) -> nn.Sequential:
     """
     Creates a sequential block to convolve from in_channels to out_channels.
 
@@ -100,6 +100,7 @@ class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
         if foundation_features is not None:
             skip_fm = foundation_features.permute(0, 2, 1, 3, 4).contiguous()
             skip_fm = skip_fm.view(B * T, D, H_feat, W_feat)
+            # Concatenating to allow the convolution to choose how much information comes from temporal frames vs. from direct foundation feature maps
             x = torch.cat([x, skip_fm], dim=1)  # (B*T, 2*D, H_feat, W_feat)
 
         # title = {Deconvolution and Checkerboard Artifacts}, author = {Odena, Augustus and Dumoulin, Vincent and Olah, Chris}:
