@@ -159,7 +159,7 @@ class TemporalModel(nn.Module):
                 H_num_patches, W_num_patches = self.feature_map_size
             # (1, D, H_num_patches, W_num_patches): one learned vector per spatial location, automatically broadcasted by PyTorch over batch (and time)
             self.spatial_positional_embedding = nn.Parameter(torch.zeros(1, d_model, H_num_patches, W_num_patches))
-            nn.init.trunc_normal_(self.spatial_positional_embedding, std=0.02)
+            nn.init.trunc_normal_(self.spatial_positional_embedding, std=0.02)  # weight initialization as in Vivim or dinov2
 
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
