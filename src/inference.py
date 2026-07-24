@@ -152,39 +152,32 @@ def load_video_volumes(frame_indices: list[int], base_path: Path, remap_255_to_1
 
 def normalize_volume(raw_volume: np.ndarray, config: DictConfig) -> np.ndarray:
     """
-    Normalizes a raw image volume identically to training.
-
-    Supports the same schemes as VFSSDataset: per-video Z-score normalization (nnU-Net style, computed over the
-    whole video) and rescaling to [0, 1].
+    Normalizes frames automatically based on the chosen foundation model identically to training.
 
     Args:
         raw_volume: uint8 array of shape (T, H, W) with raw grayscale pixel values.
-        config: OmegaConf config object. Uses config.training.normalization.
+        config: OmegaConf config object. Uses config.foundation_model.name.
 
     Returns:
         Normalized float32 numpy array of shape (T, H, W).
 
     Raises:
-        ValueError: If the normalization scheme in the config is not supported.
+        ValueError: If the foundation model specified in the config is not supported.
     """
     frames = raw_volume.astype(np.float32)
-    # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented out
-    # if config.training.normalization == "ZScoreNormalization":
-    #     mean = frames.mean()
-    #     std = frames.std()
-    #     frames -= mean
-    #     frames /= (max(std, 1e-8))
+    fm_name = config.foundation_model.name
 
-    if config.training.normalization == "RescaleTo01":
+    if fm_name == "MedSAM":
+        # Min-Max normalization frame-by-frame to strictly span the [0, 1] range completely
+        for t in range(frames.shape[0]):
+            min_val = frames[t].min()
+            max_val = frames[t].max()
+            frames[t] = (frames[t] - min_val) / max(max_val - min_val, 1e-8)
+    elif fm_name in ["SAM", "DINOv2", "DINOv3"]:
         # Scaling to [0, 1] range for 8-bit input images (0-255)
         frames = frames / 255.0
-    elif config.training.normalization == "MinMaxNormalization":
-        # Min-max normalization to strictly span the [0, 1] range completely
-        min_val = frames.min()
-        max_val = frames.max()
-        frames = (frames - min_val) / max(max_val - min_val, 1e-8)
     else:
-        raise ValueError(f"Unknown normalization mode: {config.training.normalization}")
+        raise ValueError(f"Unknown foundation model: {fm_name}")
 
     return frames
 

@@ -270,45 +270,45 @@ class VFSSDataset(Dataset):
         return frame_to_fold
 
 
-    def _calculate_video_stats(self, important_video_names: list[str]) -> dict[str, dict[str, float]]:
-        """
-        Calculates mean and standard deviation for each video in the current split.
-
-        Loads all frames of each video to compute statistics over the full video, identical to nnU-Net's
-        ZScoreNormalization which normalizes per volume. Called once during __init__.
-        These stats are used in _normalization() in case of ZScoreNormalization.
-
-        Args:
-            important_video_names (list[str]): List of important (current split) video names.
-
-        Returns:
-            Dict mapping video_name to {"mean": float, "std": float}.
-        """
-        video_stats = {}
-
-        df = pd.read_csv(self.frame_vid_relationship_csv_path)
-
-        for video_name in important_video_names:
-            frame_indices = df[df['video_name'] == video_name]['frame_idx'].tolist()
-            frames = []
-
-            for frame_idx in sorted(frame_indices):
-                fold_idx = self.frame_to_fold_mapping[frame_idx]
-                img_path = self.dataset_dev_base / f"fold{fold_idx}" / "imgs" / f"{frame_idx}.png"
-
-                if not img_path.exists():
-                    raise FileNotFoundError(f"Frame not found: {img_path}")
-
-                frame = np.array(Image.open(img_path).convert("L"), dtype=np.float32)
-                frames.append(frame)
-
-            all_frames = np.stack(frames, axis=0)
-            video_stats[video_name] = {
-                "mean": all_frames.mean(),
-                "std": all_frames.std(),
-            }
-
-        return video_stats
+    # def _calculate_video_stats(self, important_video_names: list[str]) -> dict[str, dict[str, float]]:
+    #     """
+    #     Calculates mean and standard deviation for each video in the current split.
+    #
+    #     Loads all frames of each video to compute statistics over the full video, identical to nnU-Net's
+    #     ZScoreNormalization which normalizes per volume. Called once during __init__.
+    #     These stats are used in _normalization() in case of ZScoreNormalization.
+    #
+    #     Args:
+    #         important_video_names (list[str]): List of important (current split) video names.
+    #
+    #     Returns:
+    #         Dict mapping video_name to {"mean": float, "std": float}.
+    #     """
+    #     video_stats = {}
+    #
+    #     df = pd.read_csv(self.frame_vid_relationship_csv_path)
+    #
+    #     for video_name in important_video_names:
+    #         frame_indices = df[df['video_name'] == video_name]['frame_idx'].tolist()
+    #         frames = []
+    #
+    #         for frame_idx in sorted(frame_indices):
+    #             fold_idx = self.frame_to_fold_mapping[frame_idx]
+    #             img_path = self.dataset_dev_base / f"fold{fold_idx}" / "imgs" / f"{frame_idx}.png"
+    #
+    #             if not img_path.exists():
+    #                 raise FileNotFoundError(f"Frame not found: {img_path}")
+    #
+    #             frame = np.array(Image.open(img_path).convert("L"), dtype=np.float32)
+    #             frames.append(frame)
+    #
+    #         all_frames = np.stack(frames, axis=0)
+    #         video_stats[video_name] = {
+    #             "mean": all_frames.mean(),
+    #             "std": all_frames.std(),
+    #         }
+    #
+    #     return video_stats
 
 
     def _load_imgs_and_masks_for_clip(self, list_of_image_indices: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
@@ -366,55 +366,39 @@ class VFSSDataset(Dataset):
         frames = np.stack(frames, axis=0)
         masks = np.stack(masks, axis=0)
 
-        # Get the video_name from the first frame in our clip
-        current_video_name = self.frame_to_video_mapping[list_of_image_indices[0]]
-        frames_normalized = self._normalization(frames, video_name=current_video_name)
+        frames_normalized = self._normalization(frames)
 
         frames_tensor = torch.from_numpy(frames_normalized).float().clone()
         masks_tensor = torch.from_numpy(masks).long().clone()  # long is important, e.g. because pytorch loss functions expect long=int64
         return frames_tensor, masks_tensor
 
 
-    def _normalization(self, frames: np.ndarray, video_name: str) -> np.ndarray:
+    def _normalization(self, frames: np.ndarray) -> np.ndarray:
         """
-        Normalizes frames using the normalization scheme specified in the config.
-
-        Supports two normalization modes:
-            - ZScoreNormalization: Subtracts per-video mean and divides by per-video std, identical to nnU-Net's
-              ZScoreNormalization. Stats are precomputed over the full video in __init__ to match nnU-Net's behavior
-              of normalizing the whole volume before patch extraction.
-            - RescaleTo01: Divides by 255 to scale 8-bit pixel values to [0, 1].
+        Normalizes frames automatically based on the chosen foundation model.
 
         Args:
             frames: Float32 numpy array of shape (T, H, W) with raw pixel values.
-            video_name: Name of the video this clip belongs to. Used to look up precomputed per-video
-                statistics for ZScoreNormalization.
 
         Returns:
             Normalized float32 numpy array of shape (T, H, W).
 
         Raises:
-            ValueError: If the normalization scheme in config is not supported.
+            ValueError: If the foundation model specified in the config is not supported.
         """
-        # The foundation models expect RescaleTo01 normalization, which is why ZScoreNormalization would be wrong here and is therefore commented
-        # if self.config.training.normalization == "ZScoreNormalization":
-        #     # ZScoreNormalization is the same normalization that has been used with the baseline nnU-Net
-        #     # https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/preprocessing/normalization/default_normalization_schemes.py
-        #     # ZScoreNormalization has to be done over the whole video (not for the clip or frame), therefore the values
-        #     # are calculated in the init method for each video (nnU-Net loads the whole video, normalizes it as a whole,
-        #     # and then it extracts the patches)
-        #     video_stats = self.video_stats[video_name]
-        #     mean = video_stats["mean"]
-        #     std = video_stats["std"]
-        #
-        #     frames -= mean
-        #     frames /= (max(std, 1e-8))
+        fm_name = self.config.foundation_model.name
 
-        if self.config.training.normalization == "RescaleTo01":
+        if fm_name == "MedSAM":
+            # Min-Max normalization frame-by-frame to strictly span the [0, 1] range completely
+            for t in range(frames.shape[0]):
+                min_val = frames[t].min()
+                max_val = frames[t].max()
+                frames[t] = (frames[t] - min_val) / max(max_val - min_val, 1e-8)
+        elif fm_name in ["SAM", "DINOv2", "DINOv3"]:
             # Scaling to [0, 1] range for 8-bit input images (0-255)
             frames = frames / 255.0
         else:
-            raise ValueError(f"Unknown normalization mode: {self.config.training.normalization}")
+            raise ValueError(f"Unknown foundation model: {fm_name}")
 
         return frames
 
@@ -493,10 +477,13 @@ class VFSSDataset(Dataset):
             do_dummy_2d_data_aug: bool,
     ) -> BasicTransform:
         """
-        Constructs the data augmentation pipeline exactly as in nnU-Net. Only change is the moving down of
-        transforms.append(Convert2DTo3DTransform()) such that e.g. GaussianBlurTransform is applied on per-frame and
-        does not blur along the time dimension. The function has been cleaned up for the current pipeline by removing
-        cascade, regions and deep supervision.
+        Constructs the data augmentation pipeline adopted from nnU-Net. The following changes have been made:
+
+        - The pipeline is strictly tailored to output values in the [0, 1] range, which is required for the input of
+          the foundation models. Therefore, all intensity-based augmentations that could push pixel values out of
+          this range have been disabled. Geometric and interpolating augmentations remain active.
+        - transforms.append(Convert2DTo3DTransform()) has been moved down such that GaussianBlurTransform is
+          applied on a per-frame level and does not blur along the time dimension.
         """
         transforms = []
         if do_dummy_2d_data_aug:
@@ -506,6 +493,7 @@ class VFSSDataset(Dataset):
         else:
             patch_size_spatial = patch_size
             ignore_axes = None
+
         transforms.append(
             SpatialTransform(
                 patch_size_spatial, patch_center_dist_from_border=0, random_crop=False, p_elastic_deform=0,
@@ -520,13 +508,17 @@ class VFSSDataset(Dataset):
         # if do_dummy_2d_data_aug:
         #     transforms.append(Convert2DTo3DTransform())
 
-        transforms.append(RandomTransform(
-            GaussianNoiseTransform(
-                noise_variance=(0, 0.1),
-                p_per_channel=1,
-                synchronize_channels=True
-            ), apply_probability=0.1
-        ))
+        # Disabled: GaussianNoiseTransform pushes values below 0.0 or above 1.0, destroying the required input distribution for the foundation models.
+        # transforms.append(RandomTransform(
+        #     GaussianNoiseTransform(
+        #         noise_variance=(0, 0.1),
+        #         p_per_channel=1,
+        #         synchronize_channels=True
+        #     ), apply_probability=0.1
+        # ))
+
+        # GaussianBlurTransform averages local pixels and therefore technically changes individual pixel values,
+        # however, it e.g. only slightly reduces the absolute max value of a frame and always stays in the [0, 1] boundaries.
         transforms.append(RandomTransform(
             GaussianBlurTransform(
                 blur_sigma=(0.5, 1.),
@@ -541,22 +533,25 @@ class VFSSDataset(Dataset):
         if do_dummy_2d_data_aug:
             transforms.append(Convert2DTo3DTransform())
 
-        transforms.append(RandomTransform(
-            MultiplicativeBrightnessTransform(
-                multiplier_range=BGContrast((0.75, 1.25)),
-                synchronize_channels=False,
-                p_per_channel=1
-            ), apply_probability=0.15
-        ))
-        transforms.append(RandomTransform(
-            ContrastTransform(
-                contrast_range=BGContrast((0.75, 1.25)),
-                preserve_range=True,
-                synchronize_channels=False,
-                p_per_channel=1
-            ), apply_probability=0.15
-        ))
+        # Disabled: Intensity transforms (Brightness, Contrast) multiply and shift pixel values.
+        # This severely breaks the [0, 1] range constraints.
+        # transforms.append(RandomTransform(
+        #     MultiplicativeBrightnessTransform(
+        #         multiplier_range=BGContrast((0.75, 1.25)),
+        #         synchronize_channels=False,
+        #         p_per_channel=1
+        #     ), apply_probability=0.15
+        # ))
+        # transforms.append(RandomTransform(
+        #     ContrastTransform(
+        #         contrast_range=BGContrast((0.75, 1.25)),
+        #         preserve_range=True,
+        #         synchronize_channels=False,
+        #         p_per_channel=1
+        #     ), apply_probability=0.15
+        # ))
 
+        # SimulateLowResolutionTransform, similar to blur, averages values and strictly respects the [0, 1] boundaries.
         transforms.append(RandomTransform(
             SimulateLowResolutionTransform(
                 scale=(0.5, 1),
@@ -567,24 +562,26 @@ class VFSSDataset(Dataset):
                 p_per_channel=0.5
             ), apply_probability=0.25
         ))
-        transforms.append(RandomTransform(
-            GammaTransform(
-                gamma=BGContrast((0.7, 1.5)),
-                p_invert_image=1,
-                synchronize_channels=False,
-                p_per_channel=1,
-                p_retain_stats=1
-            ), apply_probability=0.1
-        ))
-        transforms.append(RandomTransform(
-            GammaTransform(
-                gamma=BGContrast((0.7, 1.5)),
-                p_invert_image=0,
-                synchronize_channels=False,
-                p_per_channel=1,
-                p_retain_stats=1
-            ), apply_probability=0.3
-        ))
+
+        # Disabled: Gamma correction alters the intensity curve non-linearly and pushes values out of the [0, 1] range.
+        # transforms.append(RandomTransform(
+        #     GammaTransform(
+        #         gamma=BGContrast((0.7, 1.5)),
+        #         p_invert_image=1,
+        #         synchronize_channels=False,
+        #         p_per_channel=1,
+        #         p_retain_stats=1
+        #     ), apply_probability=0.1
+        # ))
+        # transforms.append(RandomTransform(
+        #     GammaTransform(
+        #         gamma=BGContrast((0.7, 1.5)),
+        #         p_invert_image=0,
+        #         synchronize_channels=False,
+        #         p_per_channel=1,
+        #         p_retain_stats=1
+        #     ), apply_probability=0.3
+        # ))
         if mirror_axes is not None and len(mirror_axes) > 0:
             transforms.append(
                 MirrorTransform(
