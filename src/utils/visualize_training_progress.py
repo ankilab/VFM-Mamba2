@@ -23,12 +23,14 @@ def plot_training_progress(train_losses: list[float], val_losses: list[float], v
     line1 = ax1.plot(epochs, train_losses, label="Train Loss", color="blue")[0]
     lines = [line1]
 
+    plot_title = "Training Progress"
     # Plots the validation loss only if it exists
     if val_losses and len(val_losses) == len(train_losses):
         line2 = ax1.plot(epochs, val_losses, label="Validation Loss", color="orange", linestyle="--")[0]
         lines.append(line2)
+        plot_title = "Training and Validation Progress"
 
-    ax1.set_title("Training and Validation Progress")
+    ax1.set_title(plot_title)
     ax1.set_xlabel("Epoch")
     ax1.set_ylabel("Loss")
     ax1.grid(True, linestyle=":", alpha=0.5)
