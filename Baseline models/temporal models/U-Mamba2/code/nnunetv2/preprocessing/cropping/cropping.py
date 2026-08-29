@@ -27,6 +27,10 @@ def crop_to_nonzero(data, seg=None, nonzero_label=-1):
     Returns the original data, original segmentation, and a full-size bounding box.
     """
     bbox = [[0, data.shape[i]] for i in range(1, len(data.shape))]
+
+    if seg is None:  # Necessary for inference on the test set
+        seg = np.zeros((1, *data.shape[1:]), dtype=np.int8)
+
     return data, seg, bbox
 
 
