@@ -73,7 +73,7 @@ def extract_dinov2_features(image_tensor: torch.Tensor, model_name: str = "dinov
 
     # Input size must be divisible by patch_size (14).  Patch size is always 14 for DINOv2
     # 518 = 14 * 37 is the standard DINOv2 evaluation resolution.
-    target_size = 518
+    target_size = 266
     image_tensor = F.interpolate(image_tensor, size=(target_size, target_size), mode="bilinear", align_corners=False)
 
     # DINOv2 expects ImageNet-normalized inputs
@@ -92,6 +92,58 @@ def extract_dinov2_features(image_tensor: torch.Tensor, model_name: str = "dinov
     features = output.reshape(B, H_patches, W_patches, embed_dim).permute(0, 3, 1, 2)
     # Final shape: (B, 768, 37, 37) for vitb14
 
+    return features
+
+
+def extract_dinov3_features(image_tensor: torch.Tensor, weights_path: str) -> torch.Tensor:
+    """Extracts spatial feature maps from an image using a DINOv3 image encoder.
+
+    DINOv3 uses a Vision Transformer (ViT) with patch size 16. By keeping the native
+    256x256 resolution, the output spatial grid directly matches 16x16. The function
+    handles the ImageNet normalization and safely discards the CLS and register tokens.
+
+    Args:
+        image_tensor (torch.Tensor): Input image tensor of shape (B, C, H, W).
+        weights_path (str): The absolute or relative path to the downloaded DINOv3 .pth weights.
+
+    Returns:
+        torch.Tensor: Spatial feature map of shape (B, 768, 16, 16).
+    """
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    # Robust HPC Loading Strategy
+    # try:
+    model = torch.hub.load("facebookresearch/dinov3", "dinov3_vitb16", weights=str(weights_path))
+    # except Exception:
+    #     print("DINOv3: Internet connection failed. Loading from local repo '../dinov3_repo'")
+    #     model = torch.hub.load(
+    #         repo_or_dir="../dinov3_repo",  # TODO: also denke hier müsste ich dinov3 git repo clonen und in mein verzeichnis ablegen! ABER erstmal testen ob es mit obigen code auch direkt schon auf HPC läuft weil das wäre ja viel einfacher!
+    #         model="dinov3_vitb16",
+    #         source="local",
+    #         weights=str(weights_path)
+    #     )
+
+    model.eval()
+    model.to(device)
+    image_tensor = image_tensor.to(device)
+
+    # Maintain native 256x256 resolution (256 / 16 = 16x16 grid)
+    image_tensor = F.interpolate(image_tensor, size=(256, 256), mode="bilinear", align_corners=False)
+
+    # DINOv3 expects ImageNet-normalized inputs
+    mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+    std  = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+    image_tensor = (image_tensor - mean) / std
+
+    with torch.no_grad():
+        # get_intermediate_layers automatically handles stripping the CLS and register tokens
+        output = model.get_intermediate_layers(image_tensor, n=1)[0]
+
+    B_flat, num_patches, embed_dim = output.shape
+    H_patches = W_patches = int(num_patches ** 0.5)
+
+    # Reshape and permute into a standard spatial grid
+    features = output.reshape(B_flat, H_patches, W_patches, embed_dim).permute(0, 3, 1, 2)
     return features
 
 
@@ -129,7 +181,7 @@ def visualize_features_pca(features: torch.Tensor) -> None:
     # Plot the result
     plt.figure(figsize=(8, 8))
     plt.imshow(pca_image)
-    plt.title("MedSAM Spatial Features (PCA projected to RGB)")
+    plt.title("Spatial Features (PCA projected to RGB)")
     plt.axis("off")
     plt.show()
 
@@ -150,7 +202,7 @@ def plot_all_feature_maps(features: torch.Tensor) -> None:
 
     # Verify we actually have 256 channels for a 16x16 grid
     num_channels = features_np.shape[0]
-    if num_channels != 256 or num_channels != 768:
+    if num_channels != 256 and num_channels != 768:
         print(f"Expected 256 or 768 channels, got {num_channels}. Grid might be incomplete.")
 
     if num_channels == 256:
@@ -189,18 +241,27 @@ if __name__ == "__main__":
     # unsqueeze(0) adds a dimension at index 0, turning [C, H, W] into [1, C, H, W] to add the batch dimension
     input_tensor = image_tensor_3d.unsqueeze(0)
 
+    import numpy as np
+
+    # Convert PIL Image to a numpy array to get the overall max value (usually 255)
+    print("Max raw_image:", np.max(raw_image))
+
+    # Get the max value from the PyTorch tensor (usually 1.0 due to ToTensor scaling)
+    print("Max image_tensor_3d:", image_tensor_3d.max().item())
+
 
     ###############   MedSAM   ###############
     print("#" * 30, "   MedSAM")
     medSAM_weights = "../../src/weights/foundation_models/MedSAM/medsam_vit_b.pth"
     if not os.path.exists(medSAM_weights):
-        raise FileNotFoundError(f"MedSAM weights not found at {medSAM_weights}")
-    extracted_features_medSAM = extract_medsam_features(input_tensor, medSAM_weights)
-    print(f"Original Input Shape: {input_tensor.shape}")  # Original: [1, 3, 256, 256]
-    print(f"Extracted Feature Shape: {extracted_features_medSAM.shape}")  # Output features: [1, 256, 64, 64]
+        print(f"MedSAM weights not found at {medSAM_weights}")
+    else:
+        extracted_features_medSAM = extract_medsam_features(input_tensor, medSAM_weights)
+        print(f"Original Input Shape: {input_tensor.shape}")  # Original: [1, 3, 256, 256]
+        print(f"Extracted Feature Shape: {extracted_features_medSAM.shape}")  # Output features: [1, 256, 64, 64]
 
-    visualize_features_pca(extracted_features_medSAM)
-    plot_all_feature_maps(extracted_features_medSAM)
+        visualize_features_pca(extracted_features_medSAM)
+        plot_all_feature_maps(extracted_features_medSAM)
 
 
     ###############   DINOv2   ###############
@@ -211,3 +272,17 @@ if __name__ == "__main__":
 
     visualize_features_pca(extracted_features_dinov2)
     plot_all_feature_maps(extracted_features_dinov2)
+
+
+    ###############   DINOv3   ###############
+    print("#" * 30, "   DINOv3")
+    dinov3_weights = "../../src/weights/foundation_models/DINOv3/dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth"
+    if not os.path.exists(dinov3_weights):
+        print(f"WARNUNG: DINOv3 weights not found at {dinov3_weights}")
+    else:
+        extracted_features_dinov3 = extract_dinov3_features(input_tensor, dinov3_weights)
+        print(f"Original Input Shape: {input_tensor.shape}")  # Original: [1, 3, 256, 256]
+        print(f"Extracted Feature Shape: {extracted_features_dinov3.shape}")  # Output features: [1, 768, 16, 16]
+
+        visualize_features_pca(extracted_features_dinov3)
+        plot_all_feature_maps(extracted_features_dinov3)
