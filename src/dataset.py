@@ -5,7 +5,7 @@ VFSSDataset builds a clip index during __init__ and loads individual clips on-th
 called by the DataLoader. No images are loaded into memory during initialization.
 
 Normalization:
-    Applies nnU-Net-identical z-score normalization or RescaleTo01 normalization.
+    Applies RescaleTo01 normalization or MinMax norm depending on the used foundation model.
 
 Augmentation:
     Applied only for split="train" and split="all" using the batchgeneratorsv2 library.
@@ -30,17 +30,13 @@ from PIL import Image
 # Imports to use nnU-Net's data augmentations:
 from batchgeneratorsv2.transforms.utils.pseudo2d import Convert3DTo2DTransform, Convert2DTo3DTransform
 from batchgeneratorsv2.transforms.spatial.spatial import SpatialTransform
-from batchgeneratorsv2.transforms.intensity.gaussian_noise import GaussianNoiseTransform
 from batchgeneratorsv2.transforms.noise.gaussian_blur import GaussianBlurTransform
-from batchgeneratorsv2.transforms.intensity.brightness import MultiplicativeBrightnessTransform
-from batchgeneratorsv2.transforms.intensity.contrast import ContrastTransform, BGContrast
 from batchgeneratorsv2.transforms.spatial.low_resolution import SimulateLowResolutionTransform
-from batchgeneratorsv2.transforms.intensity.gamma import GammaTransform
 from batchgeneratorsv2.transforms.spatial.mirroring import MirrorTransform
 from batchgeneratorsv2.transforms.utils.compose import ComposeTransforms
 from batchgeneratorsv2.transforms.utils.random import RandomTransform
 from batchgeneratorsv2.transforms.utils.remove_label import RemoveLabelTansform
-from typing import Union, Tuple, List
+from typing import Union, Tuple
 from batchgeneratorsv2.helpers.scalar_type import RandomScalar
 from batchgeneratorsv2.transforms.base.basic_transform import BasicTransform
 
@@ -79,13 +75,17 @@ class VFSSDataset(Dataset):
         self.fold_idx = fold_idx
         self.split = split  # can be "train", "val" or "all"
         self.apply_data_augmentation = (split in ("train", "all"))  # only does data augmentation if split is train or all, not validation
-        self.num_frames = config.training.num_frames  # might delete and use directly from self.config
+        self.num_frames = config.training.num_frames
+        self.include_test = bool(config.training.get("include_test", False))
 
+        if self.include_test and split != "all":
+            raise ValueError("include_test=True requires split='all'.")
 
         # Build paths relative to this file so they work locally and on HPC
         base_dir = Path(__file__).resolve().parent.parent
         dataset_base = base_dir / "Datasets" / "corrected_dataset_raw_256x256"
         self.dataset_dev_base = dataset_base / "dev"
+        self.dataset_test_base = dataset_base / "test"  # only in case of final training for deployment
         # The dev folder contains 5 folders/folds. Each fold has an imgs and masks folder.
         self.frame_vid_relationship_csv_path = dataset_base / "dataset_split_overview.csv"
         self.cv_splits_path = dataset_base / "splits_final.json"
@@ -103,10 +103,6 @@ class VFSSDataset(Dataset):
         df = pd.read_csv(self.frame_vid_relationship_csv_path)
         self.frame_to_video_mapping = dict(zip(df['frame_idx'], df['video_name']))
 
-        # Disabled ZScoreNormalization, because  the foundation models need RescaleTo01 normalization!
-        # Calculate mean and stddev for every video in case of normalization: "ZScoreNormalization"
-        # if self.config.training.normalization == "ZScoreNormalization":
-        #     self.video_stats = self._calculate_video_stats(important_video_names)
 
         # Build augmentation pipeline once (only used during training)
         if self.apply_data_augmentation:
@@ -119,7 +115,7 @@ class VFSSDataset(Dataset):
             )
 
 
-    def __len__(self) -> int:  # expected function from the Pytorch DataLoader in train.py
+    def __len__(self) -> int:
         """
         Returns the total number of clips available in this dataset split (called by the DataLoader).
 
@@ -132,7 +128,7 @@ class VFSSDataset(Dataset):
         return len(self.clips)
 
 
-    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:  # expected function from the Pytorch DataLoader in train.py
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Loads and returns a single clip with its corresponding segmentation masks.
 
@@ -172,6 +168,10 @@ class VFSSDataset(Dataset):
         Returns:
             A list of formatted video names, which are used for training or validation.
         """
+        if self.include_test:  # all available videos in the case of final training for deployment
+            df = pd.read_csv(self.frame_vid_relationship_csv_path)
+            return sorted(df["video_name"].unique().tolist())
+
         with open(self.cv_splits_path, "r") as file:
             splits_data = json.load(file)
 
@@ -252,13 +252,13 @@ class VFSSDataset(Dataset):
 
     def _build_frame_to_fold_mapping(self) -> dict[int, int]:
         """
-        Builds a mapping from frame index to fold index by scanning the dev directory.
+        Builds a mapping from frame indices to their storage locations.
 
-        Each frame is in exactly one fold directory (fold0 to fold4).
-        This mapping is used in _load_imgs_and_masks_for_clip to find the correct path.
+        Frames in the development set are mapped to their fold indices (0 to 4).
+        If include_test is enabled, test frames are mapped to -1.
 
         Returns:
-            Dict mapping frame_idx (int) to fold_idx (int).
+            Dict mapping frame_idx (int) to fold_idx (int), where -1 denotes the test directory.
         """
         frame_to_fold = {}
         for fold_idx in range(5):
@@ -267,48 +267,19 @@ class VFSSDataset(Dataset):
                 for img_path in imgs_dir.glob("*.png"):
                     frame_idx = int(img_path.stem)
                     frame_to_fold[frame_idx] = fold_idx
+
+        if self.include_test:
+            test_imgs_dir = self.dataset_test_base / "imgs"
+            if not test_imgs_dir.is_dir():
+                raise FileNotFoundError(test_imgs_dir)
+
+            for img_path in test_imgs_dir.glob("*.png"):
+                frame_idx = int(img_path.stem)
+                if frame_idx in frame_to_fold:
+                    raise ValueError(f"Duplicate frame index: {frame_idx}")
+                frame_to_fold[frame_idx] = -1
+
         return frame_to_fold
-
-
-    # def _calculate_video_stats(self, important_video_names: list[str]) -> dict[str, dict[str, float]]:
-    #     """
-    #     Calculates mean and standard deviation for each video in the current split.
-    #
-    #     Loads all frames of each video to compute statistics over the full video, identical to nnU-Net's
-    #     ZScoreNormalization which normalizes per volume. Called once during __init__.
-    #     These stats are used in _normalization() in case of ZScoreNormalization.
-    #
-    #     Args:
-    #         important_video_names (list[str]): List of important (current split) video names.
-    #
-    #     Returns:
-    #         Dict mapping video_name to {"mean": float, "std": float}.
-    #     """
-    #     video_stats = {}
-    #
-    #     df = pd.read_csv(self.frame_vid_relationship_csv_path)
-    #
-    #     for video_name in important_video_names:
-    #         frame_indices = df[df['video_name'] == video_name]['frame_idx'].tolist()
-    #         frames = []
-    #
-    #         for frame_idx in sorted(frame_indices):
-    #             fold_idx = self.frame_to_fold_mapping[frame_idx]
-    #             img_path = self.dataset_dev_base / f"fold{fold_idx}" / "imgs" / f"{frame_idx}.png"
-    #
-    #             if not img_path.exists():
-    #                 raise FileNotFoundError(f"Frame not found: {img_path}")
-    #
-    #             frame = np.array(Image.open(img_path).convert("L"), dtype=np.float32)
-    #             frames.append(frame)
-    #
-    #         all_frames = np.stack(frames, axis=0)
-    #         video_stats[video_name] = {
-    #             "mean": all_frames.mean(),
-    #             "std": all_frames.std(),
-    #         }
-    #
-    #     return video_stats
 
 
     def _load_imgs_and_masks_for_clip(self, list_of_image_indices: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
@@ -335,7 +306,7 @@ class VFSSDataset(Dataset):
 
         for frame_idx in list_of_image_indices:
             fold_idx = self.frame_to_fold_mapping[frame_idx]
-            fold_path = self.dataset_dev_base / f"fold{fold_idx}"
+            fold_path = self.dataset_test_base if fold_idx == -1 else self.dataset_dev_base / f"fold{fold_idx}"
 
             img_path = fold_path / "imgs" / f"{frame_idx}.png"
             mask_path = fold_path / "masks" / f"{frame_idx}_bolus.png"
@@ -355,7 +326,7 @@ class VFSSDataset(Dataset):
 
 
             # For the dataset corrected_dataset_raw_256x256, it currently stores background as 0s and bolus as 255.
-            # Therefore, I change the mask value of 255 to 1 (which is how it should be stored normally directly in the database)
+            # Therefore, changing the mask value of 255 to 1 (which is how it should be stored normally directly in the database)
             if self.dataset_dev_base.parent.name == "corrected_dataset_raw_256x256":
                 mask[mask == 255] = 1
 
@@ -417,12 +388,6 @@ class VFSSDataset(Dataset):
         Returns:
             Augmented frames and masks, both of shape (T, H, W).
         """
-        # # -----------------------------------------------------------
-        # # Plot code (to plot original vs augmented frames and masks for a quick check)
-        # orig_frames_plot = frames.clone()
-        # orig_masks_plot = masks.clone()
-        # # -----------------------------------------------------------
-
         # (T, 256, 256) -> Adding channel dimension for the data augmentation functions: (Channel, T, 256, 256)
         data_dict = {
             "image": frames.unsqueeze(0).contiguous(),
@@ -435,35 +400,6 @@ class VFSSDataset(Dataset):
         # Remove channel dimension again (Channel, T, 256, 256) -> (T, H, W)
         frames_aug = augmented_dict["image"].squeeze(0).contiguous()
         masks_aug = augmented_dict["segmentation"].squeeze(0).contiguous()
-
-        # # ====================================================================
-        # # Plot code: (to plot original vs augmented frames and masks for a quick check)
-        # import matplotlib.pyplot as plt
-        # T = orig_frames_plot.shape[0]  # number of frames of the clip
-        #
-        # fig, axes = plt.subplots(4, T, figsize=(T * 2.5, 10))
-        # fig.suptitle(f"Plot to check the temporal consistency (Clip length: {T} frames)", fontsize=16, fontweight='bold')
-        #
-        # for t in range(T):
-        #     axes[0, t].imshow(orig_frames_plot[t].cpu().numpy(), cmap='gray')
-        #     axes[0, t].set_title(f"Orig Frame {t}")
-        #     axes[0, t].axis('off')
-        #
-        #     axes[1, t].imshow(frames_aug[t].cpu().numpy(), cmap='gray')
-        #     axes[1, t].set_title(f"Aug Frame {t}")
-        #     axes[1, t].axis('off')
-        #
-        #     axes[2, t].imshow(orig_masks_plot[t].cpu().numpy(), cmap='gray')
-        #     axes[2, t].set_title(f"Orig Mask {t}")
-        #     axes[2, t].axis('off')
-        #
-        #     axes[3, t].imshow(masks_aug[t].cpu().numpy(), cmap='gray')
-        #     axes[3, t].set_title(f"Aug Mask {t}")
-        #     axes[3, t].axis('off')
-        #
-        # plt.tight_layout()
-        # plt.show()
-        # # ==================================================================
 
         return frames_aug, masks_aug
 
