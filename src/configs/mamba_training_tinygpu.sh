@@ -1,5 +1,5 @@
 #!/bin/bash -l
-#SBATCH --job-name=conf04-1_pipeline_mamba_training  # todo change
+#SBATCH --job-name=conf6-0_pipeline_mamba_training  # TODO change
 #SBATCH --partition=a100
 #SBATCH --gres=gpu:a100:1
 #SBATCH --time=24:00:00
@@ -22,10 +22,10 @@ module load python/3.12-conda
 
 conda activate dl_env_mamba
 
-# Navigate to the project directory
+# project directory
 cd /home/woody/iwb3/iwb3120h/master_thesis
 
-CONFIG="config04-1_spatio_temporal_unidirectional_mamba"  # TODO change config
+CONFIG="config06-0_mamba_blocks_2"  # TODO change config
 FOLD=$SLURM_ARRAY_TASK_ID
 NUM_FRAMES=$1  # Reads the first argument passed to sbatch
 

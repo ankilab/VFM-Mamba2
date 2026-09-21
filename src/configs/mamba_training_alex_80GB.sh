@@ -1,8 +1,8 @@
 #!/bin/bash -l
-#SBATCH --job-name=config04-1_pipeline_mamba_training  # todo change
+#SBATCH --job-name=config06-2_pipeline_mamba_training  # TODO change name
 #SBATCH --partition=a100
-#SBATCH --gres=gpu:a100:1  # TODO add and remove 80GB constraint
-#SBATCH --constraint=a100_80
+#SBATCH --gres=gpu:a100:1
+#SBATCH --constraint=a100_80  # Add or remove this 80GB constraint, depending if 40GB are enough
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/pipeline_mamba_training_%A_fold%a.out
 #SBATCH --array=0-4
@@ -14,6 +14,11 @@
 #sbatch mamba_training.sh 8
 #sbatch mamba_training.sh 12
 
+# Add exports to have internet access for DINO
+#export http_proxy=http://proxy.nhr.fau.de:80
+#export https_proxy=http://proxy.nhr.fau.de:80
+#export HTTP_PROXY=http://proxy.nhr.fau.de:80
+#export HTTPS_PROXY=http://proxy.nhr.fau.de:80
 
 # Ensures the current terminal variables are not copied to the HPC
 unset SLURM_EXPORT_ENV
@@ -25,10 +30,10 @@ module load cuda/12.8.1
 
 conda activate dl_env_mamba
 
-# Navigate to the project directory
+# project directory
 cd /home/woody/iwb3/iwb3120h/master_thesis
 
-CONFIG="config04-1_spatio_temporal_unidirectional_mamba"  # TODO change config
+CONFIG="config06-2_mamba_blocks_6"  # TODO change config
 FOLD=$SLURM_ARRAY_TASK_ID
 NUM_FRAMES=$1  # Reads the first argument passed to sbatch
 
