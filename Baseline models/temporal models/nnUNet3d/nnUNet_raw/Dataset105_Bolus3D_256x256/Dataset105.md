@@ -19,6 +19,7 @@ Training is done multiple times with different patch_sizes:
 - [2, 256, 256]
 - [4, 256, 256]
 - [8, 256, 256]
+- [12, 256, 256]
 - [16, 256, 256]
 - [32, 256, 256]
 
@@ -58,7 +59,6 @@ Changes are identical to the changes that have been made to the original nnunetv
 - Adjustments were made to the data augmentation strategies to align with the requirements of the VFSS videos
    via a custom trainer 
     [nnUNetTrainer_VFSS.py](../../nnUNet_source_code/nnunetv2/training/nnUNetTrainer/variants/nnUNetTrainer_VFSS.py).
-
 - The function `crop_to_nonzero` in ``nnunetv2/preprocessing/cropping/cropping.py`` was replaced 
   with a bypass that returns the original data without cropping.
 
@@ -110,7 +110,7 @@ def crop_to_nonzero(data, seg=None, nonzero_label=-1):
 ```
 
 This successfully worked as can be seen in [dataset_fingerprint.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/dataset_fingerprint.json)
-and [nnUNetPlans.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/nnUNetPlans.json), because the image sizes
+and [nnUNetPlans.json](../../nnUNet_preprocessed/Dataset105_Bolus3D_256x256/nnUNetPlans%20old.json), because the image sizes
 now stay at 256x256.
 
 
