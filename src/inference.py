@@ -8,7 +8,7 @@ Two modes:
             Results are written to src/checkpoints/<config>/final_training/inference/
 
 For each video, predicted masks are saved as NIfTI volumes and several metrics (3D Dice, Precision, Recall, HD95,
-NSD, connected components, mean 2D Dice, and frame-to-frame 2D Dice difference) are computed.
+NSD, connected components) are computed.
 
 Two inference approaches are available (selected via --approach):
     - sliding_window: a stride-1 sliding window of config.training.num_frames frames (identical to training),
@@ -28,9 +28,8 @@ For every processed video the following files are written into each approach sub
     <video>_gt.nii.gz: ground-truth mask volume (optional, see SAVE_GT_VOLUME)
     <video>_img.nii.gz: raw grayscale image volume (optional, see SAVE_IMAGE_VOLUME)
 
-Additionally, each approach subfolder gets a metrics_per_video.csv, which includes all of the computed metrics and the
-inference time per video plus a final MEAN row over all videos. If inference runs on all 5 folds, the config folder
-receives mean_metrics_over_all_folds.csv, with one row per approach holding its mean of every metric over all 5 folds.
+Additionally, each approach subfolder gets a metrics_per_video_v2.csv containing the computed metrics and inference
+time for every video. Metric aggregation across recordings, patients, and folds is performed separately.
 The metrics are computed by the shared src/evaluation_metrics.py module, so they are directly comparable to nnU-Net and
 U-Mamba2 baselines.
 
@@ -62,7 +61,7 @@ import SimpleITK as sitk
 from PIL import Image
 from omegaconf import OmegaConf, DictConfig
 from networks.vfss_model import VFSSModel
-from evaluation_metrics import compute_video_metrics, aggregate_metrics, PER_VIDEO_METRIC_KEYS
+from evaluation_metrics import compute_video_metrics, PER_VIDEO_METRIC_KEYS
 
 
 # --- Output configuration ---
@@ -201,10 +200,6 @@ def _predict_clip_probs(model: VFSSModel, clip: np.ndarray, device: torch.device
     """
     x = torch.from_numpy(clip).float().unsqueeze(0).to(device)  # (1, T, H, W)
 
-    # Could try AMP if VRAM becomes a problem:
-    # with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=(device.type=="cuda")):
-    #     logits = model(x)  # (1, num_classes, T, H, W)
-
     logits = model(x)  # (1, num_classes, T, H, W)
 
     # Softmax is computed in float32 for numerical stability
@@ -283,44 +278,31 @@ def save_nifti(volume_thw: np.ndarray, out_path: Path) -> None:
     sitk.WriteImage(image, str(out_path))
 
 
-def write_metrics_csv(out_dir: Path, results: list[tuple[str, dict[str, float], float]]) -> dict[str, float]:
+def write_metrics_csv(out_dir: Path, results: list[tuple[str, dict[str, float], float]]) -> None:
     """
-    Writes the per-video metrics and inference times to metrics_per_video.csv and appends a NaN-aware MEAN row.
+    Writes the per-video metrics and inference times to metrics_per_video_v2.csv.
 
-    The columns show the calculated metrics (see src/evaluation_metrics.py PER_VIDEO_METRIC_KEYS) followed by the
-    inference time. The MEAN row averages every column NaN-aware, so a video whose boundary metrics are undefined
-    does not invalidate the mean.
+    The file contains one row per video and no aggregate row. Aggregation is performed separately so that recordings
+    can first be grouped by patient before the final mean is calculated.
 
     Args:
         out_dir: Directory the CSV is written to.
         results: List of (video_name, metrics_dict, inference_time_s) tuples.
 
-    Returns:
-        The NaN-aware mean of every metric (plus inference_time_s) across all videos ({} if results is empty).
     """
     results_sorted = sorted(results, key=lambda r: r[0])  # Sort based on the video name
 
-    csv_path = out_dir / "metrics_per_video.csv"
+    csv_path = out_dir / "metrics_per_video_v2.csv"
     with open(csv_path, mode="w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["video_name"] + PER_VIDEO_METRIC_KEYS + ["inference_time_s"])
         for video_name, metrics, inference_time in results_sorted:
             writer.writerow([video_name] + [f"{metrics[k]}" for k in PER_VIDEO_METRIC_KEYS] + [f"{inference_time}"])
 
-        if not results_sorted:
-            return {}
-
-        # NaN-aware mean metrics over all videos (the inference time is added to the dict to use the aggregate_metrics function just once)
-        per_video_with_time = [{**metrics, "inference_time_s": inference_time} for _, metrics, inference_time in results_sorted]
-        mean_metrics = aggregate_metrics(per_video_with_time)
-        writer.writerow(["MEAN"] + [f"{mean_metrics[k]}" for k in PER_VIDEO_METRIC_KEYS] + [f"{mean_metrics['inference_time_s']}"])
-
-    return mean_metrics
-
 
 def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Path, config: DictConfig,
                   device: torch.device, out_dir: Path, remap_255_to_1: bool,
-                  approaches_to_run: list[str]) -> dict[str, dict[str, float]]:
+                  approaches_to_run: list[str]) -> None:
     """
     Runs inference over a set of videos with the requested approach(es) and writes predictions and the metrics CSV.
 
@@ -334,8 +316,6 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
         remap_255_to_1: Whether to remap mask value 255 to label 1.
         approaches_to_run: Which approaches to run; a subset of ("sliding_window", "full_video").
 
-    Returns:
-        Mapping from approach name to its NaN-aware mean metrics dict across the videos.
     """
     num_frames = config.training.num_frames
 
@@ -387,19 +367,13 @@ def run_inference(model: VFSSModel, videos: dict[str, list[int]], base_path: Pat
                 save_nifti(raw_volume, sub_dirs[name] / f"{stem}_img.nii.gz")
 
             log_line += (f" -> {name} 3D Dice: {metrics['3d_dice']} | HD95: {metrics['hd95']} | "
-                         f"NSD: {metrics['nsd']} | Con. Comp. Mean: {metrics['pred_mean_components_per_frame']:.2f} "
-                         f"(Std: {metrics['pred_std_components_per_frame']:.2f}) | Inference time: {inference_time:.2f}s")
+                         f"NSD: {metrics['nsd']} | Mean absolute component-count error: "
+                         f"{metrics['mean_abs_component_count_error']:.2f} | Inference time: {inference_time:.2f}s")
         print(log_line)
 
-    mean_metrics = {}
     for name in approaches_to_run:
-        mean_metrics[name] = write_metrics_csv(sub_dirs[name], results[name])
-        summary = mean_metrics[name]
-        if summary:
-            print(f"---> [{name}] Mean 3D Dice: {summary['3d_dice']} | Mean HD95: {summary['hd95']} | "
-                  f"Mean NSD: {summary['nsd']} | Con. Comp. Mean: {summary['pred_mean_components_per_frame']:.2f}"
-                  f" | Saved to: {sub_dirs[name]}")
-    return mean_metrics
+        write_metrics_csv(sub_dirs[name], results[name])
+        print(f"---> [{name}] Per-video metrics saved to: {sub_dirs[name] / 'metrics_per_video_v2.csv'}")
 
 
 
@@ -554,8 +528,6 @@ def main() -> None:
                 splits = json.load(f)
 
             folds = [args.fold] if args.fold is not None else list(range(5))  # 5 because of the used 5-fold cross-validation
-            fold_means = defaultdict(list)  # approach name -> per-fold mean metric dicts
-
             for fold in folds:
                 checkpoint_dir = checkpoints_base / f"fold{fold}"
                 print(f"Inference on the validation set: {config_path.stem}/nf{num_frames}/fold{fold}")
@@ -572,25 +544,8 @@ def main() -> None:
                     videos[video_name] = frame_indices
 
                 fold_base_path = dev_base / f"fold{fold}"
-                mean_metrics = run_inference(model, videos, fold_base_path, config, device,
-                                             checkpoint_dir / "inference", is_corrected_dataset, approaches_to_run)
-                for approach_name, metrics_dict in mean_metrics.items():
-                    fold_means[approach_name].append(metrics_dict)
-
-            if len(folds) == 5:
-                # One row per approach with its NaN-aware mean of every metric across all 5 folds.
-                csv_path = checkpoints_base / "mean_metrics_over_all_folds.csv"
-                metric_columns = PER_VIDEO_METRIC_KEYS + ["inference_time_s"]
-                with open(csv_path, "w", newline="") as f:
-                    writer = csv.writer(f)
-                    writer.writerow(["approach"] + metric_columns)
-                    for approach_name, per_fold_dicts in fold_means.items():
-                        overall = aggregate_metrics(per_fold_dicts)
-                        writer.writerow([approach_name] + [f"{overall[k]}" for k in metric_columns])
-                        print(f"Overall metrics across {len(per_fold_dicts)} folds [{approach_name}]: \n"
-                              f"3D Dice={overall['3d_dice']} | HD95={overall['hd95']} | NSD={overall['nsd']} | "
-                              f"Con. Comp. Mean={overall['pred_mean_components_per_frame']}")
-                print(f"Saved per-approach mean metrics to: {csv_path}")
+                run_inference(model, videos, fold_base_path, config, device,
+                              checkpoint_dir / "inference", is_corrected_dataset, approaches_to_run)
 
 
 if __name__ == "__main__":
