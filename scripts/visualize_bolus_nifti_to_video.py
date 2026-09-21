@@ -24,24 +24,17 @@ from pathlib import Path
 # Watch out to use the same video for INPUT_VOLUME AND INPUT_VOLUME_MASK, otherwise the bolus segmentation gets mapped
 # on another (false) video. Set INPUT_VOLUME_MASK=None to only generate a video without the bolus segmentation overlay.
 
-# INPUT_VOLUME = r"C:\Users\nick-\OneDrive\UNI\Masterarbeit\Master Thesis Code\Baseline models\temporal models\nnUNet3d\nnUNet_raw\Dataset105_Bolus3D_256x256\imagesTr\video_Pt4182-Visit1-fixed-006_0000.nii.gz"
-INPUT_VOLUME = r"C:\Users\nick-\OneDrive\UNI\Masterarbeit\Master Thesis Code\Baseline models\temporal models\nnUNet3d\nnUNet_raw\Dataset105_Bolus3D_256x256\imagesTr\video_Pt4281-Visit2-fixed-000_0000.nii.gz"
-
+# Uncomment INPUT_VOLUME (and INPUT_VOLUME_MASK) and use the appropriate path to the desired nifti file
+# INPUT_VOLUME = r"<...>Baseline models\temporal models\nnUNet3d\nnUNet_raw\Dataset105_Bolus3D_256x256\imagesTr\video_Pt4182-Visit1-fixed-006_0000.nii.gz"
 
 # Ground truth experted annoted bolus segmentation:
-# INPUT_VOLUME_MASK = r"C:\Users\nick-\OneDrive\UNI\Masterarbeit\Master Thesis Code\Baseline models\temporal models\nnUNet3d\nnUNet_preprocessed\Dataset105_Bolus3D_256x256\gt_segmentations\video_Pt4182-Visit1-fixed-006.nii.gz"
+# INPUT_VOLUME_MASK = r"<...>\Baseline models\temporal models\nnUNet3d\nnUNet_preprocessed\Dataset105_Bolus3D_256x256\gt_segmentations\video_Pt4182-Visit1-fixed-006.nii.gz"
 
-# nnUNet Dataset105 p08 trained bolus segmentation - Dice Score: 0.9265 so really good:
-# INPUT_VOLUME_MASK = r"C:\Users\nick-\OneDrive\UNI\Masterarbeit\Master Thesis Code\Baseline models\temporal models\nnUNet3d\nnUNet_results\Dataset105_Bolus3D_256x256\nnUNetTrainer__nnUNetPlans__3d_fullres_b16_p08\fold_0\validation\video_Pt4182-Visit1-fixed-006.nii.gz"
-
-# nnUNet Dataset105 p08 trained bolus segmentation - Dice Score: 0.498 -> this is the worst Dice Score that happend for p08 over all folds
-INPUT_VOLUME_MASK = r"C:\Users\nick-\OneDrive\UNI\Masterarbeit\Master Thesis Code\Baseline models\temporal models\nnUNet3d/nnUNet_results/Dataset105_Bolus3D_256x256/nnUNetTrainer__nnUNetPlans__3d_fullres_b16_p08/fold_2/validation/video_Pt4281-Visit2-fixed-000.nii.gz"
-
-# INPUT_VOLUME_MASK = None  # use this None, to only generate the normal video without an overlayed bolus segmentation
+# INPUT_VOLUME_MASK = None  # use it with None, to only generate the normal video without an overlayed bolus segmentation
 
 
 input_volume_base_path = Path(INPUT_VOLUME).name.split('.')[0]  # results e.g. in "video_Pt4281-Visit2-fixed-000_0000"
-OUTPUT_VIDEO = fr"generated_videos/bolus_overlay_{input_volume_base_path}.mp4"
+OUTPUT_VIDEO = fr"generated_videos/bolus_overlay5_{input_volume_base_path}.mp4"
 
 # Video settings
 FPS = 15  # Frames per second for the output video
