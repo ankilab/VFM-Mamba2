@@ -44,8 +44,8 @@ class _MambaBlock(nn.Module):
     def __init__(self, MambaClass, d_model: int, d_state: int, d_conv: int, expand: int, bidirectional: bool) -> None:
         super().__init__()
         # LayerNorm creates d_model (e.g. 256) learnable parameters gamma (for scaling = weight) and beta
-        # (for shifting = bias) to normalize each layer (normalizes across the last dimension D for each token
-        # (which is a time step in strategy temporal_only) independently, not across the entire frame) and therefore stabalizes the training
+        # (for shifting = bias) to normalize each layer (normalizes across the last dimension (D) for each token
+        # (which is a time step in strategy temporal_only) independently, not across the entire frame) and therefore stabilizes the training
         self.norm = nn.LayerNorm(d_model)
         self.bidirectional = bidirectional
         self.mamba_fwd = MambaClass(d_model=d_model, d_state=d_state, d_conv=d_conv, expand=expand)
@@ -61,7 +61,7 @@ class _MambaBlock(nn.Module):
             out = out + torch.flip(out_bwd, dims=[1])
 
         # Advantage of residual connections: Allows model to do nothing, if it is optimal (the Mamba block would just learn zeros everywhere and therefore x_seq = x_seq + 0)
-        # Residual through addition should therefore help Mamba to only learn temporal change (delta), instead of also the image features.
+        # Residual through addition should therefore help Mamba to only learn change (delta), instead of also the image features.
         return x + out  # residual
 
 
@@ -181,11 +181,6 @@ class TemporalModel(nn.Module):
             x_seq = x.permute(0, 3, 4, 2, 1).contiguous()  # (B, H, W, T, D)
             x_seq = x_seq.view(B * H * W, T, D)  # (B*H*W, T, D)
 
-            # print(f"Mamba input shape: {x.shape}")
-            # print(f"B={B}, D={D}, T={T}, H={H}, W={W}")
-            # print(f"B*H*W={B * H * W}")
-            # print(f"x_seq shape = {x_seq.shape}")
-
             x_seq = self._run_blocks_chunked(x_seq)  # B*H*W is too large -> chunking over the batch dimension
             x_seq = self.final_norm(x_seq)
 
@@ -198,8 +193,9 @@ class TemporalModel(nn.Module):
             # One long spatio-temporal sequence per clip: (B, T*H*W, D). B is small (e.g. 16), so no chunking is needed;
 
             # Mamba has to find out which Pixels are next to each other in the 1d flattened array. To help with that:
-            # Spatial positional embedding before flattening: (1, D, H, W) -> (1, D, 1, H, W)
-            # so it broadcasts over batch and time, giving every frame the same per-location position code.
+            # Spatial positional embedding before flattening:
+            # unsqueeze (1, D, H, W) -> (1, D, 1, H, W) so it broadcasts over batch and time,
+            # giving every frame the same per-location position code.
             if self.use_positional_embedding:
                 x = x + self.spatial_positional_embedding.unsqueeze(2)
 
@@ -225,6 +221,7 @@ class TemporalModel(nn.Module):
 
             # Padding, only in the case that H or W are not divisible by patch_size, such that the full feature map is used
             # MedSAM's 64x64 for example does not need it, but DINOv2 37x37 needs it (37x37 -> 40x40 -> 40/8= 5x5 (patch_size=8)
+            # However, this was never used, because the patch_based experiments were only conducted with MedSAM
             pad_h = (self.patch_size - H % self.patch_size) % self.patch_size
             pad_w = (self.patch_size - W % self.patch_size) % self.patch_size
             if pad_h > 0 or pad_w > 0:
@@ -254,13 +251,13 @@ class TemporalModel(nn.Module):
             patches_out = x_seq.view(B, T, H_patch, W_patch, D).permute(0, 1, 4, 2, 3).contiguous().view(B * T, D, H_patch, W_patch)
 
             # Interpolate proportionally to the padded size (e.g., 40x40 instead of 37x37)
-            up = F.interpolate(patches_out, size=(H + pad_h, W + pad_w), mode="bilinear", align_corners=False)  # (B*T, D, H, W)
+            up = F.interpolate(patches_out, size=(H + pad_h, W + pad_w), mode="bilinear", align_corners=False)  # (B*T, D, H + pad_h, W + pad_w)
             # Cropping away the padding on the right and bottom to get back to original (H, W)
-            up = up[:, :, :H, :W]
+            up = up[:, :, :H, :W]  # (B*T, D, H, W)
 
             # Reshape back to the original format
             up = up.view(B, T, D, H, W).permute(0, 2, 1, 3, 4).contiguous()  # (B, D, T, H, W)
-            return x + up  # up is basically the movement delta -> adding it to the original input to preserve the full resolution input details
+            return x + up  # up is basically the (movement) delta -> adding it to the original input to preserve the full resolution input details
 
         else:
             raise ValueError(f"Unknown strategy '{self.strategy}'. Expected 'temporal_only', 'spatio_temporal', or 'patch_based'.")

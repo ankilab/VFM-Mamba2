@@ -34,7 +34,7 @@ def _create_conv_block(in_channels: int, out_channels: int) -> nn.Sequential:
     )
 
 
-class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
+class Decoder(nn.Module):
     def __init__(self, config: DictConfig, embedding_dim) -> None:
         """
         Initialization for the 2D decoder to generate segmentation masks from Mamba features.
@@ -104,7 +104,7 @@ class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
             x = torch.cat([x, skip_fm], dim=1)  # (B*T, 2*D, H_feat, W_feat)
 
         # title = {Deconvolution and Checkerboard Artifacts}, author = {Odena, Augustus and Dumoulin, Vincent and Olah, Chris}:
-        # https://distill.pub/2016/deconv-checkerboard/ -> Upsamling + Convolution is better than Transposed Convolution
+        # https://distill.pub/2016/deconv-checkerboard/ -> Upsamling + Convolution is ued instead of Transposed Convolution to avoid checkerboard artifacts.
         # That means, bilinear interpolation first e.g. from 64x64 to 128x128 and then learnable convolution to e.g. smooth edges
         # First upsampling to 128x128, no matter which input size. Therefore, it works for MedSAM's 64x64, but also with DINOv2 37x37
         x = F.interpolate(x, size=(128, 128), mode="bilinear", align_corners=False)
@@ -112,7 +112,6 @@ class Decoder(nn.Module):  # TODO: evtl. in Decoder2D umbenennen
 
         # Second upsamling to 256x256
         x = F.interpolate(x, size=(256, 256), mode="bilinear", align_corners=False)
-
         # Skip connection from the original raw image (which has size 256x256)
         if original_data is not None:
             _, _, H_orig, W_orig = original_data.shape

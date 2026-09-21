@@ -109,7 +109,6 @@ def main() -> None:
         ValueError: If the fold index is set, but final_training=true in the config file.
         ValueError: If the fold index is missing, but final_traning=false in the config file.
     """
-    # TODO: Edited PyCharm run configuration under Run -> Edit Configurations -> Script parameters --> set to: base_config 0 (just for testing purpose, remove later)
 
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=str, help="name of the config file, which is stored in the "
@@ -177,7 +176,7 @@ def main() -> None:
         val_dataloader = DataLoader(val_dataset, batch_size=config.training.batch_size, shuffle=False, num_workers=4, pin_memory=True)  # pin_memory=True for fast RAM to VRAM transfer
 
     # The DataLoader takes care of retrieving so many clips, until he hase one complete batch
-    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)  # TODO: Try num_workes=0 if a problem occurs during training
+    train_dataloader = DataLoader(train_dataset, batch_size=config.training.batch_size, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
     # drop_last=True drops the last batch if it would not be a full batch of batch_size to ensure safer training
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -213,7 +212,7 @@ def main() -> None:
     logger.info(f"Mamba parameters: {count_parameters(vfss_model.temporal_model)}")
     logger.info(f"Total trainable parameters: {count_parameters(vfss_model)}")
 
-    optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr, weight_decay=0.01)  # I could try a higher weight_decay than the default 0.01
+    optimizer = optim.AdamW(vfss_model.parameters(), lr=config.training.lr, weight_decay=0.01)
 
     val_dice_metric = DiceMetric(include_background=False, reduction="mean")
 
@@ -254,7 +253,6 @@ def main() -> None:
         logger.info(f"Starting new training, because no checkpoint was found.\nCreated new checkpoint directory: {checkpoint_dir}")
 
 
-    # TODO implement checkpoint saving every save_every_n_epochs epochs
     first_run = True
     for epoch in range(start_epoch, config.training.num_epochs):
         epoch_start_time = time.time()
