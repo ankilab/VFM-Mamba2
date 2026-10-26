@@ -68,5 +68,4 @@ The adapted U-Mamba2 implementation, environment setup, dataset preparation, and
 
 ## Author
 
-Nick Rupprecht  
-Master thesis, 2026
+Nick Rupprecht
