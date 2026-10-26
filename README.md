@@ -32,18 +32,18 @@ The configuration is passed without the `.yaml` extension. Individual values can
 python src/train.py my_experiment 0 training.num_frames=12
 ```
 
-For five-fold training on the HPC Alex cluster, see [`mamba_training_alex_80GB.sh`](src/configs/mamba_training_alex_80GB.sh). For example:
+For five-fold training on a HPC cluster, see [`mamba_training_alex_80GB.sh`](src/configs/mamba_training_alex_80GB.sh). For example:
 
 ```bash
 cd src/configs
 sbatch mamba_training_alex_80GB.sh 12
 ```
 
-### Weights
-Final weights for deployment are trained on clips with length of 12 frames (nf12) 
-and can be found in [config08-0_deployment](src/checkpoints/config08-0_deployment).
+### Model weights
+Trained model checkpoints are not included in this repository. 
 
-The vision foundation model weights are expected to be in [foundation_models](src/weights/foundation_models).
+The pretrained vision foundation model weights are expected to be in `src/weights/foundation_models/` during training 
+and inference.
 
 ## Baseline models
 
