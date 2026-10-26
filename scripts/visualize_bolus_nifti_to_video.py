@@ -24,11 +24,11 @@ from pathlib import Path
 # Watch out to use the same video for INPUT_VOLUME AND INPUT_VOLUME_MASK, otherwise the bolus segmentation gets mapped
 # on another (false) video. Set INPUT_VOLUME_MASK=None to only generate a video without the bolus segmentation overlay.
 
-# Uncomment INPUT_VOLUME (and INPUT_VOLUME_MASK) and use the appropriate path to the desired nifti file
-# INPUT_VOLUME = r"<...>Baseline models\temporal models\nnUNet3d\nnUNet_raw\Dataset105_Bolus3D_256x256\imagesTr\video_Pt4182-Visit1-fixed-006_0000.nii.gz"
+# Use INPUT_VOLUME (and INPUT_VOLUME_MASK) with an appropriate path to the desired nifti file
+INPUT_VOLUME = r"..\Baseline models\temporal models\nnUNet3d\nnUNet_raw\Dataset105_Bolus3D_256x256\imagesTr\video_Pt4182-Visit1-fixed-006_0000.nii.gz"
 
-# Ground truth experted annoted bolus segmentation:
-# INPUT_VOLUME_MASK = r"<...>\Baseline models\temporal models\nnUNet3d\nnUNet_preprocessed\Dataset105_Bolus3D_256x256\gt_segmentations\video_Pt4182-Visit1-fixed-006.nii.gz"
+# Ground truth experted annoted bolus segmentation or alternatively a prediction from a model:
+INPUT_VOLUME_MASK = r"..\Baseline models\temporal models\nnUNet3d\nnUNet_preprocessed\Dataset105_Bolus3D_256x256\gt_segmentations\video_Pt4182-Visit1-fixed-006.nii.gz"
 
 # INPUT_VOLUME_MASK = None  # use it with None, to only generate the normal video without an overlayed bolus segmentation
 
