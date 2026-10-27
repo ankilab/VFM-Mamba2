@@ -65,7 +65,20 @@ Further details are provided in:
 
 The adapted U-Mamba2 implementation, environment setup, dataset preparation, and training commands are documented in the [U-Mamba2 VFSS README](Baseline%20models/temporal%20models/U-Mamba2/Readme_U-Mamba2_for_VFSS.md).
 
+## License and third-party code
+
+Original code in this repository (`src/`, `scripts/`, `Datasets/*.py`) is released under the MIT License (see `LICENSE`).
+Third-party code keeps its original license:
+
+- `Baseline models/temporal models/nnUNet3d/nnUNet_source_code/`: nnU-Net v2.8.0 (https://github.com/MIC-DKFZ/nnUNet),
+  Apache-2.0 (see `LICENSE` in that folder).
+- `Baseline models/temporal models/U-Mamba2/code/`: U-Mamba2 (https://github.com/zhiqin1998/U-Mamba2, commit 2046d29),
+  a fork of nnU-Net v2.6.2. U-Mamba2 contributions: Attribution-NonCommercial 4.0 International (see `code/LICENSE`);
+  nnU-Net-derived code: Apache-2.0 (license text: `Baseline models/temporal models/nnUNet3d/nnUNet_source_code/LICENSE`).
+- `src/dataset.py`: `_get_training_transforms` adapted from nnU-Net (Apache-2.0, DKFZ).
+
 
 ## Author
 
-Nick Rupprecht
+Nick Rupprecht\
+2026

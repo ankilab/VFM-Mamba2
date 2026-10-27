@@ -1,3 +1,6 @@
+# Modified 2026 by Nick Rupprecht for VFSS bolus segmentation: cropping is bypassed.
+# Original: U-Mamba2 (https://github.com/zhiqin1998/U-Mamba2, commit 2046d29), a fork of nnU-Net v2.6.2.
+
 import numpy as np
 from scipy.ndimage import binary_fill_holes
 from acvl_utils.cropping_and_padding.bounding_boxes import get_bbox_from_mask, bounding_box_to_slice

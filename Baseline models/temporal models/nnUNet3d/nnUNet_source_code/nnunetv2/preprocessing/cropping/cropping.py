@@ -1,3 +1,6 @@
+# Modified 2026 by Nick Rupprecht for VFSS bolus segmentation: cropping is bypassed.
+# Original: nnU-Net v2.8.0 (https://github.com/MIC-DKFZ/nnUNet), Apache-2.0.
+
 import numpy as np
 from scipy.ndimage import binary_fill_holes
 from acvl_utils.cropping_and_padding.bounding_boxes import get_bbox_from_mask, bounding_box_to_slice
