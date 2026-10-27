@@ -7,7 +7,7 @@ originally developed by (https://github.com/zhiqin1998/U-Mamba2).
 corresponding to the original repository commit hash `2046d29785087b656ca69fa02dd40e43e69cfb42`.
 
 
-The original code is licensed under the Creative Commons Attribution-NonCommercial 4.0 International Public License.
+The U-Mamba2 contributions are licensed under Creative Commons Attribution-NonCommercial 4.0 International (code/LICENSE); the code derived from nnU-Net is licensed under Apache-2.0.
 
 The full license text can be found at [code/LICENSE](code/LICENSE).
 
